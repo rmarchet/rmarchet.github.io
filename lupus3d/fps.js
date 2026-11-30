@@ -391,6 +391,7 @@
           if (what === "walk") { active ? exit() : enter(); }
           else if (what === "jump" && active) jumpQueued = true;
           else if (what === "hour") cycleHour();
+          // "full": on its click (below), the event the browser counts as the user's gesture for full screen
           ev.stopPropagation(); ev.preventDefault();
           return;
         }
@@ -399,17 +400,35 @@
         if (active) ev.stopPropagation();
       }, true);
     });
+    // Full screen (Fullscreen API; Safari on iPhone has none for pages: there the button is not shown,
+    // "Add to Home Screen" gives a full-screen app instead). In landscape the phone's bars go away.
+    var fsEl = function () { return document.fullscreenElement || document.webkitFullscreenElement; };
+    var fullscreenOk = function () { var d = document.documentElement; return !!(d.requestFullscreen || d.webkitRequestFullscreen); };
+    var toggleFullscreen = function () {
+      var d = document.documentElement;
+      if (fsEl()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else {
+        var p = (d.requestFullscreen || d.webkitRequestFullscreen).call(d, { navigationUI: "hide" });
+        // in full screen, turn to landscape where allowed (Android); ignore refusals
+        if (p && p.then) p.then(function () { try { screen.orientation.lock("landscape").catch(function () {}); } catch (e) { /* not supported */ } }).catch(function (e) { console.warn("full screen refused", e && e.message); });
+      }
+    };
+    ["fullscreenchange", "webkitfullscreenchange"].forEach(function (t) {
+      document.addEventListener(t, function () { document.body.classList.toggle("lupus-full", !!fsEl()); });
+    });
     var addTouchUi = function () {
       document.body.classList.add("lupus-touch");
       joyEl = document.createElement("div"); joyEl.id = "lupus-joy";
       knobEl = document.createElement("div"); knobEl.id = "lupus-joy-knob";
       joyEl.appendChild(knobEl);
       document.body.appendChild(joyEl);
-      // top right: enter/leave and the hour; bottom right, while walking: jump only
+      // top right: enter/leave and full screen; bottom right, while walking: jump only
       var bar = document.createElement("div"); bar.id = "lupus-touch-bar";
       bar.innerHTML = '<button class="lupus-touch-btn" data-act="walk"><span class="in">Cammina</span><span class="out">Esci</span></button>' +
-        '<button class="lupus-touch-btn" data-act="hour">Notte / giorno</button>';
+        (fullscreenOk() ? '<button class="lupus-touch-btn lupus-fs" data-act="full" aria-label="Schermo intero"><span class="in">&#x26F6;</span><span class="out">&#x2715;</span></button>' : '');
       document.body.appendChild(bar);
+      var fsBtn = bar.querySelector(".lupus-fs");
+      if (fsBtn) fsBtn.addEventListener("click", function (ev) { ev.stopPropagation(); toggleFullscreen(); });
       var jump = document.createElement("button"); jump.className = "lupus-touch-btn lupus-jump"; jump.setAttribute("data-act", "jump"); jump.textContent = "Salta";
       document.body.appendChild(jump);
     };
@@ -553,6 +572,10 @@
     ".lupus-touch-btn{font:600 15px system-ui,sans-serif;color:#fff;background:rgba(14,16,32,.72);border:1px solid rgba(255,255,255,.35);" +
     "border-radius:22px;padding:11px 18px;min-width:96px;touch-action:none;-webkit-user-select:none;user-select:none}" +
     ".lupus-touch-btn .out{display:none}body.lupus-fp .lupus-touch-btn .out{display:inline}body.lupus-fp .lupus-touch-btn .in{display:none}" +
+    // the full-screen button: its own state (in/out of full screen), not first person's
+    ".lupus-fs{min-width:46px;padding:9px 12px;font-size:18px}" +
+    "body .lupus-fs .in{display:inline!important}body .lupus-fs .out{display:none!important}" +
+    "body.lupus-full .lupus-fs .in{display:none!important}body.lupus-full .lupus-fs .out{display:inline!important}" +
     ".lupus-jump{position:fixed;right:28px;bottom:60px;z-index:10000;display:none;min-width:84px;padding:22px 18px;border-radius:50px}" +
     "body.lupus-touch.lupus-fp .lupus-jump{display:block}" +
     "body.lupus-touch #lupus-fp-hud,body.lupus-touch #lupus-fp-tip{display:none!important}";
