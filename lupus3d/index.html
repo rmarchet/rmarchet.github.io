@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="it">
+  <head>
+<script>
+(function(){var B="/lupus3d";
+window.__lupusBase=function(p){return p&&p.charAt(0)==="/"&&p.indexOf(B+"/")!==0&&p!==B?B+p:p;};
+window.__lupusUnbase=function(p){return p===B?"/":p.indexOf(B+"/")===0?p.slice(B.length):p;};
+window.__lupusUnbaseHref=function(h){var u=new URL(h);u.pathname=window.__lupusUnbase(u.pathname);return u.toString();};
+// back from 404.html: /base/?/deep/path&a=1~and~b=2 -> /base/deep/path?a=1&b=2
+var l=window.location;if(l.search.slice(0,2)==="?/"){var r=l.search.slice(1).split("&").map(function(x){return x.replace(/~and~/g,"&");});
+history.replaceState(null,"",B+r[0]+(r.length>1?"?"+r.slice(1).join("&"):"")+l.hash);}
+if(l.pathname===B)history.replaceState(null,"",B+"/"+l.search+l.hash);})();
+</script>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover"
+    />
+    <title>Lupus in Tabula</title>
+    <!-- The page the game server serves (src/lib/spa-shell.server.ts), which
+         adds the deployment's config as <meta> tags; Expo adds the
+         description and theme colour from app.config.ts's "web". -->
+    <meta property="og:title" content="Lupus in Tabula" />
+    <meta
+      property="og:description"
+      content="Gioca a Lupus in Tabula online con i tuoi amici, dallo smartphone."
+    />
+    <meta property="og:type" content="website" />
+    <!-- The share card (1200x630). A path, not a URL, since one export serves
+         every deployment: WhatsApp, Telegram, Facebook and Slack resolve it
+         against the page; X wants an absolute URL and skips it. -->
+    <meta property="og:image" content="/og-image.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Lupus in Tabula: il logo e la luna piena" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Lupus in Tabula" />
+    <meta
+      name="twitter:description"
+      content="Gioca a Lupus in Tabula online con i tuoi amici, dallo smartphone."
+    />
+    <meta name="twitter:image" content="/og-image.jpg" />
+    <link rel="icon" type="image/svg+xml" href="/lupus3d/favicon.svg" />
+    <link rel="apple-touch-icon" href="/lupus3d/apple-touch-icon.png" />
+    <!-- Expo's default web shell (the react-native-web style reset), plus the
+         page background and the text rendering the app was designed with: the
+         app colour behind any overscroll, and greyscale antialiasing, without
+         which every glyph renders heavier on macOS. -->
+    <style id="expo-reset">
+      html,
+      body {
+        height: 100%;
+      }
+      /* Never smaller than the app's minimum screen (theme's layout,
+         320 × 568): a smaller window scrolls instead of squeezing it. */
+      body {
+        min-width: 320px;
+        min-height: 568px;
+        overflow: auto;
+        background-color: #0e1020;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+      #root {
+        display: flex;
+        height: 100%;
+        min-height: 568px;
+        flex: 1;
+      }
+      /* A game, not a page: no text gets selected on a drag or a long press
+         (react-native-web marks its texts selectable, hence !important). The
+         text fields still select, and so does the debug panel, whose readings
+         are there to be copied. */
+      body,
+      body * {
+        -webkit-user-select: none !important;
+        user-select: none !important;
+        -webkit-touch-callout: none;
+      }
+      input,
+      textarea,
+      [data-qa="debug-bar"],
+      [data-qa="debug-bar"] * {
+        -webkit-user-select: text !important;
+        user-select: text !important;
+      }
+    </style>
+  <meta name="theme-color" content="#0E1020">
+<meta name="description" content="Gioca a Lupus in Tabula online con i tuoi amici, dallo smartphone.">
+<!-- LOCAL: Supabase puntato a indirizzo finto, così in locale non si creano utenti sul server reale.
+     Originale in index.orig.html -->
+<meta name="lupus-supabase-url" content="http://127.0.0.1:9" />
+<meta name="lupus-supabase-key" content="local-disabled" />
+<meta name="lupus-version" content="v2026.11.26.0" />
+<!-- LOCAL: ?debug=1 rende disponibili e accende gli strumenti di debug dell'app.
+     Il meta "lupus-debug" va aggiunto prima che il bundle legga la config (modulo 974);
+     poi isDebugAvailable() = true e setDebug(true) (modulo 1250) accende pannello e marker.
+     Senza il parametro il debug resta nascosto anche se la preferenza salvata è attiva. -->
+<script>
+  (function () {
+    if (new URLSearchParams(location.search).get("debug") !== "1") return;
+    var meta = document.createElement("meta");
+    meta.name = "lupus-debug";
+    meta.content = "1";
+    document.head.appendChild(meta);
+    window.addEventListener("load", function () {
+      try { window.__r(1250).setDebug(true); } catch (e) { console.warn("debug non disponibile", e); }
+    });
+  })();
+</script>
+</head>
+
+  <body>
+    <noscript>Per giocare serve JavaScript: attivalo nel browser.</noscript>
+    <div id="root"></div>
+  <script nonce="c9b4783360c44defa864816a496f40e1" src="/lupus3d/expo/static/js/web/expo-metro-runtime-8c088df87a31e4e6accd81c554ec290d.js" defer></script><script nonce="c9b4783360c44defa864816a496f40e1" src="/lupus3d/expo/static/js/web/common-a02ba20bb717a8fca4cab016c21f1bd9.js" defer></script><script nonce="c9b4783360c44defa864816a496f40e1" src="/lupus3d/expo/static/js/web/entry-6b659ed26f028d30848a64c6682bc7e6.js" defer></script>
+  <!-- LOCAL: con ?esplora nell'URL apre il menu e clicca "Esplora il villaggio" appena possibile,
+       nasconde la X e abilita lo zoom con la rotella (richiede la patch a Ot() in __common, vedi .orig) -->
+  <style>
+    [data-qa="landscape"] [data-qa="menu-button"] { display: none !important; }
+  </style>
+  <script>
+    (function () {
+      if (!new URLSearchParams(location.search).has("esplora")) return;
+      // Patch in __common: in landscape la camera non viene più riportata alla posa fissa.
+      window.__lupusLandscapeZoom = true;
+      // Prima persona (tasto F dentro l'esplorazione): vedi fps.js
+      var fp = document.createElement("script");
+      fp.src = "/lupus3d/fps.js";
+      document.head.appendChild(fp);
+      // Zoom lungo l'asse camera -> centro villaggio: cambia solo la distanza dell'orbita.
+      // Fattore come nel modulo FreeCamera (1046): exp(deltaY * 0.0015).
+      var ZOOM_IN_LIMIT = 0.15; // distanza minima = 15% di quella iniziale
+      var startDistance = null;
+      window.addEventListener("wheel", function (ev) {
+        if (!document.querySelector('[data-qa="landscape"]')) return;
+        ev.preventDefault();
+        if (window.__lupusFirstPerson) return; // in prima persona la rotella non fa zoom
+        try {
+          var rig = window.__r(969); // camera rig (Metro require globale)
+          if (!window.__lupusCamPose) rig.orbitBy(0, 0); // forza Ot() che espone la posa
+          var pose = window.__lupusCamPose;
+          if (!pose) return;
+          if (startDistance === null) {
+            startDistance = pose.distance;
+            window.__lupusPitch = pose.pitch; // inclinazione da ripristinare quando non serve alzarla
+          }
+          var next = pose.distance * Math.exp(ev.deltaY * 0.0015);
+          pose.distance = Math.min(startDistance, Math.max(startDistance * ZOOM_IN_LIMIT, next));
+          rig.orbitBy(0, 0); // applica clamp/collisioni e ridisegna
+        } catch (e) {
+          console.warn("zoom non disponibile", e);
+        }
+      }, { passive: false });
+      // Nuova esplorazione = nuova distanza iniziale
+      new MutationObserver(function () {
+        if (!document.querySelector('[data-qa="landscape"]')) { startDistance = null; window.__lupusCamPose = null; window.__lupusPitch = null; }
+      }).observe(document.body, { childList: true, subtree: true });
+      var deadline = Date.now() + 20000;
+      var step = "menu";
+      var timer = setInterval(function () {
+        if (Date.now() > deadline) return clearInterval(timer);
+        if (document.querySelector('[data-qa="landscape"]')) return clearInterval(timer);
+        if (step === "menu") {
+          var btn = document.querySelector('[data-qa="menu-button"]');
+          if (btn) { btn.click(); step = "item"; }
+          return;
+        }
+        var items = document.querySelectorAll('[role="button"], button, div');
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].textContent.trim() === "Esplora il villaggio") { items[i].click(); return; }
+        }
+      }, 300);
+    })();
+  </script>
+</body>
+</html>
