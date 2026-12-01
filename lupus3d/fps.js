@@ -283,6 +283,16 @@
 
     var turn = (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0);
     if (turn) { heading -= turn * TURN_SPEED * dt; dirty = true; }
+    // the look stick (touch, bottom right): the view turns while it is held, faster the further it is pushed
+    if (lj.on) {
+      var curve = function (v) { var a = Math.max(0, (Math.abs(v) - JOY_DEAD) / (1 - JOY_DEAD)); return (v < 0 ? -1 : 1) * Math.pow(a, 1.6); };
+      var lx = curve(lj.x), ly = curve(lj.y);
+      if (lx || ly) {
+        heading -= lx * LOOK_TURN_RATE * dt;
+        gaze = Math.max(-MAX_LOOK_UP, Math.min(MAX_LOOK_DOWN, gaze + ly * LOOK_TILT_RATE * dt));
+        dirty = true;
+      }
+    }
 
     var fwd = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
     var side = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
@@ -351,24 +361,37 @@
   // --- input -------------------------------------------------------------------------------
 
   // Touch (phones, tablets): a virtual joystick bottom left walks (analog: a light push walks slowly,
-  // pushed to the rim it runs), a drag anywhere else looks round, buttons enter/leave first person, jump
-  // and cycle the hour. Shown only on touch screens (or with ?touch in the URL). Its handlers sit on the
+  // pushed to the rim it runs), a second one bottom right looks round (held, it keeps turning the view,
+  // faster the further it is pushed; down looks down), the jump button sits between them at the bottom
+  // centre, buttons top right enter/leave first person and go full screen. Shown only on touch screens (or with ?touch in the URL). Its handlers sit on the
   // window in the capture phase, ahead of the ones that keep the app's orbit drag out while walking.
   // ?touch forces them on a desktop, where the mouse then plays the finger (no pointer lock): to try them out
   var TOUCH_FORCED = /[?&]touch\b/.test(location.search);
   var TOUCH = TOUCH_FORCED || (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
   var asFinger = function (ev) { return ev.pointerType !== "mouse" || TOUCH_FORCED; };
-  var JOY_R = 56, JOY_DEAD = 0.12, JOY_RUN = 0.92, LOOK_SENSITIVITY = 0.0055;
-  var joy = { on: false, id: null, cx: 0, cy: 0, x: 0, y: 0 }, lookTouch = null;
-  var joyEl = null, knobEl = null;
+  var JOY_R = 56, JOY_DEAD = 0.12, JOY_RUN = 0.92, LOOK_TURN_RATE = 2.4, LOOK_TILT_RATE = 1.4; // rad/s at full push
+  var joy = { on: false, id: null, cx: 0, cy: 0, x: 0, y: 0 }, lj = { on: false, id: null, cx: 0, cy: 0, x: 0, y: 0 };
+  var joyEl = null, knobEl = null, ljEl = null, ljKnobEl = null;
   function onButton(ev) { var t = ev.target; return t && t.closest && t.closest(".lupus-touch-btn"); }
-  // the joystick stays put bottom left; a touch on it (or just round it) drives it, any other touch looks
+  // the joysticks stay put in the bottom corners; a touch on one (or just round it) drives it, other
+  // touches do nothing
   var JOY_LEFT = 28, JOY_BOTTOM = 60, JOY_SIZE = 112;
-  function joyCentre() { return [JOY_LEFT + JOY_SIZE / 2, window.innerHeight - JOY_BOTTOM - JOY_SIZE / 2]; }
-  function inJoyZone(x, y) { var c = joyCentre(); return Math.hypot(x - c[0], y - c[1]) < JOY_SIZE * 0.8; }
+  function stickCentre(right) { return [right ? window.innerWidth - JOY_LEFT - JOY_SIZE / 2 : JOY_LEFT + JOY_SIZE / 2, window.innerHeight - JOY_BOTTOM - JOY_SIZE / 2]; }
+  function inStickZone(x, y, right) { var c = stickCentre(right); return Math.hypot(x - c[0], y - c[1]) < JOY_SIZE * 0.8; }
   function setKnob() {
-    if (!knobEl) return;
-    knobEl.style.transform = "translate(" + joy.x * JOY_R + "px," + joy.y * JOY_R + "px)";
+    if (knobEl) knobEl.style.transform = "translate(" + joy.x * JOY_R + "px," + joy.y * JOY_R + "px)";
+    if (ljKnobEl) ljKnobEl.style.transform = "translate(" + lj.x * JOY_R + "px," + lj.y * JOY_R + "px)";
+  }
+  function grab(st, ev, right) {
+    var c = stickCentre(right);
+    st.on = true; st.id = ev.pointerId; st.cx = c[0]; st.cy = c[1];
+    drag(st, ev);
+    document.body.classList.add(right ? "lupus-look-on" : "lupus-joy-on");
+  }
+  function drag(st, ev) {
+    var dx = (ev.clientX - st.cx) / JOY_R, dy = (ev.clientY - st.cy) / JOY_R, l = Math.hypot(dx, dy);
+    if (l > 1) { dx /= l; dy /= l; }
+    st.x = dx; st.y = dy; setKnob();
   }
   if (TOUCH) {
     window.addEventListener("pointerdown", function (ev) {
@@ -377,33 +400,13 @@
       if (btn) { ev.stopPropagation(); ev.preventDefault(); return; } // acted on at pointerup
       if (!active) return;
       ev.stopPropagation(); ev.preventDefault();
-      if (!joy.on && inJoyZone(ev.clientX, ev.clientY)) {
-        var jc = joyCentre();
-        joy.on = true; joy.id = ev.pointerId; joy.cx = jc[0]; joy.cy = jc[1];
-        var dx0 = (ev.clientX - jc[0]) / JOY_R, dy0 = (ev.clientY - jc[1]) / JOY_R, l0 = Math.hypot(dx0, dy0);
-        if (l0 > 1) { dx0 /= l0; dy0 /= l0; }
-        joy.x = dx0; joy.y = dy0;
-        document.body.classList.add("lupus-joy-on");
-        setKnob();
-      } else if (!lookTouch) {
-        lookTouch = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
-      }
+      if (!joy.on && inStickZone(ev.clientX, ev.clientY, false)) grab(joy, ev, false);
+      else if (!lj.on && inStickZone(ev.clientX, ev.clientY, true)) grab(lj, ev, true);
     }, true);
     window.addEventListener("pointermove", function (ev) {
       if (!asFinger(ev) || !active) return;
-      if (joy.on && ev.pointerId === joy.id) {
-        var dx = (ev.clientX - joy.cx) / JOY_R, dy = (ev.clientY - joy.cy) / JOY_R, l = Math.hypot(dx, dy);
-        if (l > 1) { dx /= l; dy /= l; }
-        joy.x = dx; joy.y = dy; setKnob();
-        ev.stopPropagation(); ev.preventDefault();
-      } else if (lookTouch && ev.pointerId === lookTouch.id) {
-        var mx = ev.clientX - lookTouch.x, my = ev.clientY - lookTouch.y;
-        lookTouch.x = ev.clientX; lookTouch.y = ev.clientY;
-        heading -= mx * LOOK_SENSITIVITY;
-        gaze = Math.max(-MAX_LOOK_UP, Math.min(MAX_LOOK_DOWN, gaze + my * LOOK_SENSITIVITY));
-        dirty = true;
-        ev.stopPropagation(); ev.preventDefault();
-      }
+      var st = joy.on && ev.pointerId === joy.id ? joy : lj.on && ev.pointerId === lj.id ? lj : null;
+      if (st) { drag(st, ev); ev.stopPropagation(); ev.preventDefault(); }
     }, true);
     ["pointerup", "pointercancel"].forEach(function (type) {
       window.addEventListener(type, function (ev) {
@@ -419,7 +422,7 @@
           return;
         }
         if (joy.on && ev.pointerId === joy.id) { joy.on = false; joy.x = joy.y = 0; document.body.classList.remove("lupus-joy-on"); setKnob(); }
-        if (lookTouch && ev.pointerId === lookTouch.id) lookTouch = null;
+        if (lj.on && ev.pointerId === lj.id) { lj.on = false; lj.x = lj.y = 0; document.body.classList.remove("lupus-look-on"); setKnob(); }
         if (active) ev.stopPropagation();
       }, true);
     });
@@ -445,7 +448,11 @@
       knobEl = document.createElement("div"); knobEl.id = "lupus-joy-knob";
       joyEl.appendChild(knobEl);
       document.body.appendChild(joyEl);
-      // top right: enter/leave and full screen; bottom right, while walking: jump only
+      ljEl = document.createElement("div"); ljEl.id = "lupus-look";
+      ljKnobEl = document.createElement("div"); ljKnobEl.className = "lupus-knob";
+      ljEl.appendChild(ljKnobEl);
+      document.body.appendChild(ljEl);
+      // top right: enter/leave and full screen; bottom centre, while walking: jump
       var bar = document.createElement("div"); bar.id = "lupus-touch-bar";
       bar.innerHTML = '<button class="lupus-touch-btn" data-act="walk"><span class="in">Cammina</span><span class="out">Esci</span></button>' +
         (fullscreenOk() ? '<button class="lupus-touch-btn lupus-fs" data-act="full" aria-label="Schermo intero"><span class="in">&#x26F6;</span><span class="out">&#x2715;</span></button>' : '');
@@ -584,11 +591,12 @@
     "body.lupus-fp [data-qa=\"landscape\"] > div:first-child{display:none!important}" +
     // touch: joystick (a faint ring at rest bottom left, under the thumb while held), buttons, no hints
     "body.lupus-touch.lupus-fp{touch-action:none;overscroll-behavior:none}" +
-    "#lupus-joy{position:fixed;left:28px;bottom:60px;width:112px;height:112px;border-radius:50%;z-index:9999;" +
+    "#lupus-joy,#lupus-look{position:fixed;left:28px;bottom:60px;width:112px;height:112px;border-radius:50%;z-index:9999;" +
     "background:rgba(14,16,32,.28);border:2px solid rgba(255,255,255,.45);pointer-events:none;display:none}" +
-    "body.lupus-touch.lupus-fp #lupus-joy{display:block}" +
-    "body.lupus-touch:not(.lupus-joy-on) #lupus-joy{opacity:.7}" +
-    "#lupus-joy-knob{position:absolute;left:31px;top:31px;width:50px;height:50px;border-radius:50%;" +
+    "#lupus-look{left:auto;right:28px}" +
+    "body.lupus-touch.lupus-fp #lupus-joy,body.lupus-touch.lupus-fp #lupus-look{display:block}" +
+    "body.lupus-touch:not(.lupus-joy-on) #lupus-joy,body.lupus-touch:not(.lupus-look-on) #lupus-look{opacity:.7}" +
+    "#lupus-joy-knob,#lupus-look .lupus-knob{position:absolute;left:31px;top:31px;width:50px;height:50px;border-radius:50%;" +
     "background:rgba(255,255,255,.8);box-shadow:0 1px 4px rgba(0,0,0,.4)}" +
     "#lupus-touch-bar{position:fixed;right:16px;top:16px;z-index:10000;display:none;flex-direction:row;gap:10px}" +
     "body.lupus-touch.lupus-landscape #lupus-touch-bar{display:flex}" +
@@ -599,7 +607,7 @@
     ".lupus-fs{min-width:46px;padding:9px 12px;font-size:18px}" +
     "body .lupus-fs .in{display:inline!important}body .lupus-fs .out{display:none!important}" +
     "body.lupus-full .lupus-fs .in{display:none!important}body.lupus-full .lupus-fs .out{display:inline!important}" +
-    ".lupus-jump{position:fixed;right:28px;bottom:60px;z-index:10000;display:none;min-width:84px;padding:22px 18px;border-radius:50px}" +
+    ".lupus-jump{position:fixed;left:50%;bottom:85px;transform:translateX(-50%);z-index:10000;display:none;min-width:84px;padding:22px 18px;border-radius:50px}" +
     "body.lupus-touch.lupus-fp .lupus-jump{display:block}" +
     "body.lupus-touch #lupus-fp-hud,body.lupus-touch #lupus-fp-tip{display:none!important}";
   document.head.appendChild(style);

@@ -169,6 +169,7 @@ if(l.pathname===B)history.replaceState(null,"",B+"/"+l.search+l.hash);})();
         }
         var items = document.querySelectorAll('[role="button"], button, div');
         for (var i = 0; i < items.length; i++) {
+          if (items[i].closest('[data-qa="explore-village"]')) continue; // the home's own button (it reloads with ?esplora)
           if (items[i].textContent.trim() === "Esplora il villaggio") { items[i].click(); return; }
         }
       }, 300);
