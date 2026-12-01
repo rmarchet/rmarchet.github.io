@@ -81,19 +81,40 @@
   var STEP_UP = 2.6; // highest step a walker climbs without jumping (the models' stairs have chunky steps, up to ~2.5 u)
   var FALL_FROM = 2.0; // drops bigger than this become a fall (gravity) instead of a smooth step down (a 1 u kerb is a step, not a fall)
   // Two fields: the village's, and a small one for the props outside it (the stone bridge, the water
-  // mill: tools/ground/build-props-field.mjs -> fps-props.bin). The first that covers (x, z) answers.
-  var fields = [];
-  ["/lupus3d/fps-ground.bin", "/lupus3d/fps-props.bin"].forEach(function (url) {
+  // mill, the wolves' den: tools/ground/build-props-field.mjs -> fps-props.bin). The first that covers (x, z) answers.
+  var fields = [], uppers = [];
+  // a second layer where one place has two floors (the wolves' den: the tunnel and the rock over it,
+  // fps-upper.bin): the walker stands on the upper one when its feet are near it
+  var feetRef = -Infinity;
+  [["/lupus3d/fps-ground.bin", fields], ["/lupus3d/fps-props.bin", fields], ["/lupus3d/fps-upper.bin", uppers]].forEach(function (pair) {
+    var url = pair[0], into = pair[1];
     fetch(url).then(function (r) { return r.ok ? r.arrayBuffer() : null; }).then(function (buf) {
       if (!buf) return;
-      var h = new Float32Array(buf, 0, 6);
-      fields.push({ x0: h[0], z0: h[1], cell: h[2], nx: h[3] | 0, nz: h[4] | 0, scale: h[5], data: new Uint16Array(buf, 24) });
+      // one or more fields one after the other: a 24-byte header, then nx * nz heights
+      for (var off = 0; off + 24 <= buf.byteLength;) {
+        var h = new Float32Array(buf, off, 6), nx = h[3] | 0, nz = h[4] | 0;
+        into.push({ x0: h[0], z0: h[1], cell: h[2], nx: nx, nz: nz, scale: h[5], data: new Uint16Array(buf, off + 24, nx * nz) });
+        off += 24 + nx * nz * 2;
+      }
     }).catch(function () { /* fall back to ground() */ });
   });
 
-  function fieldAt(x, z) {
-    for (var f = 0; f < fields.length; f++) { var h = oneFieldAt(fields[f], x, z); if (h !== null) return h; }
+  function upperAt(x, z) {
+    for (var f = 0; f < uppers.length; f++) {
+      var u = uppers[f], i = Math.floor((x - u.x0) / u.cell), k = Math.floor((z - u.z0) / u.cell);
+      if (i < 0 || k < 0 || i >= u.nx || k >= u.nz) continue;
+      var v = u.data[k * u.nx + i];
+      return v ? v / u.scale : null;
+    }
     return null;
+  }
+  function fieldAt(x, z) {
+    var up = upperAt(x, z), low = null;
+    for (var f = 0; f < fields.length; f++) { var h = oneFieldAt(fields[f], x, z); if (h !== null) { low = h; break; } }
+    // on the upper floor: within a step of it, or well above the lower one (then a higher upper surface,
+    // a block on the outcrop, is a wall, not a hole down to the tunnel's floor)
+    if (up !== null && (feetRef >= up - STEP_UP - 1 || (low !== null && feetRef > low + 4))) return up;
+    return low;
   }
 
   function oneFieldAt(field, x, z) {
@@ -227,6 +248,7 @@
       var g = groundAt(x, z);
       eye = [x, g + EYE_HEIGHT, z];
       standY = eye[1]; air = 0; vy = 0;
+      feetRef = g;
       if (yaw !== undefined) heading = yaw;
       apply();
       return true;
@@ -257,6 +279,7 @@
     if (!inLandscape()) { exit(); return; }
     var dt = Math.min(0.1, (now - lastFrame) / 1000);
     lastFrame = now;
+    feetRef = standY - EYE_HEIGHT + air; // which floor of a two-floor place the walker is on (upperAt)
 
     var turn = (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0);
     if (turn) { heading -= turn * TURN_SPEED * dt; dirty = true; }
