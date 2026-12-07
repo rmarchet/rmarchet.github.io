@@ -97,6 +97,16 @@ if(l.pathname===B)history.replaceState(null,"",B+"/"+l.search+l.hash);})();
      Il meta "lupus-debug" va aggiunto prima che il bundle legga la config (modulo 974);
      poi isDebugAvailable() = true e setDebug(true) (modulo 1250) accende pannello e marker.
      Senza il parametro il debug resta nascosto anche se la preferenza salvata è attiva. -->
+<!-- LOCAL: ?season=spring|summer|autumn|winter (or ?stagione=primavera|estate|autunno|inverno) forces the
+     season (World-*.js reads window.__lupusSeason each frame); without it the season follows the date. -->
+<script>
+  (function () {
+    var q = new URLSearchParams(location.search);
+    var it = { primavera: "spring", estate: "summer", autunno: "autumn", inverno: "winter" };
+    var s = q.get("season") || it[q.get("stagione")] || q.get("stagione");
+    if (["spring", "summer", "autumn", "winter"].indexOf(s) >= 0) window.__lupusSeason = s;
+  })();
+</script>
 <script>
   (function () {
     if (new URLSearchParams(location.search).get("debug") !== "1") return;
@@ -106,7 +116,35 @@ if(l.pathname===B)history.replaceState(null,"",B+"/"+l.search+l.hash);})();
     document.head.appendChild(meta);
     window.addEventListener("load", function () {
       try { window.__r(1250).setDebug(true); } catch (e) { console.warn("debug non disponibile", e); }
+      applySkyParams();
     });
+    // With debug on, the village takes the Debug panel's Sky settings (module 812, setSkyDebug): these
+    // parameters set them as the panel would (and, like the panel, they are remembered):
+    //   time=day|night|dawn|dusk (auto: normal cycle), houses=N (0..MAX_HOUSES), ghosts=1|0 (shown / hidden),
+    //   weather=1|0 (snow, rain, petals shown / hidden: the "weather" layer), clouds=1|0 (the "clouds" layer)
+    function applySkyParams() {
+      var q = new URLSearchParams(location.search), patch = {};
+      try {
+        var time = q.get("time");
+        if (["day", "night", "dawn", "dusk", "auto"].indexOf(time) >= 0) patch.hour = time;
+        var houses = parseInt(q.get("houses"), 10);
+        if (!isNaN(houses)) patch.houses = Math.max(0, Math.min(window.__r(972).MAX_HOUSES, houses));
+        var saved = {};
+        try { saved = JSON.parse(window.__r(802).prefs.get("lupus_debug_sky") || "{}"); } catch (e) { /* none saved */ }
+        var hidden = saved.hidden || [], layered = false;
+        ["ghosts", "weather", "clouds"].forEach(function (layer) {
+          var on = q.get(layer);
+          if (on !== "0" && on !== "1") return;
+          hidden = hidden.filter(function (h) { return h !== layer; });
+          if (on === "0") hidden.push(layer);
+          layered = true;
+        });
+        if (layered) patch.hidden = hidden;
+        if (Object.keys(patch).length) window.__r(812).setSkyDebug(patch);
+      } catch (e) {
+        console.warn("parametri debug non applicati", e);
+      }
+    }
   })();
 </script>
 </head>
@@ -115,8 +153,9 @@ if(l.pathname===B)history.replaceState(null,"",B+"/"+l.search+l.hash);})();
     <noscript>Per giocare serve JavaScript: attivalo nel browser.</noscript>
     <div id="root"></div>
   <script nonce="c9b4783360c44defa864816a496f40e1" src="/lupus3d/expo/static/js/web/expo-metro-runtime-8c088df87a31e4e6accd81c554ec290d.js" defer></script><script nonce="c9b4783360c44defa864816a496f40e1" src="/lupus3d/expo/static/js/web/common-a02ba20bb717a8fca4cab016c21f1bd9.js" defer></script><script nonce="c9b4783360c44defa864816a496f40e1" src="/lupus3d/expo/static/js/web/entry-6b659ed26f028d30848a64c6682bc7e6.js" defer></script>
-  <!-- LOCAL: con ?esplora nell'URL apre il menu e clicca "Esplora il villaggio" appena possibile,
-       nasconde la X e abilita lo zoom con la rotella (richiede la patch a Ot() in __common, vedi .orig) -->
+  <!-- LOCAL: con ?esplora nell'URL apre il menu e clicca "Esplora il villaggio" appena possibile, coperto da una tinta
+       unita (non si vedono schermata iniziale, menu né il volo d'ingresso della camera), nasconde la X e abilita lo
+       zoom con la rotella (richiede la patch a Ot() in __common, vedi .orig) -->
   <style>
     [data-qa="landscape"] [data-qa="menu-button"] { display: none !important; }
   </style>
@@ -125,6 +164,9 @@ if(l.pathname===B)history.replaceState(null,"",B+"/"+l.search+l.hash);})();
       if (!new URLSearchParams(location.search).has("esplora")) return;
       // Patch in __common: in landscape la camera non viene più riportata alla posa fissa.
       window.__lupusLandscapeZoom = true;
+      // Patch in __common (Dt/At, modulo 969): in panoramica la camera può scendere fino a pochi u dal terreno
+      // (il gioco la teneva ~300 u sopra il suolo), per lo spostamento su-giù con Shift (fps.js).
+      window.__lupusLowCam = true;
       // Prima persona (tasto F dentro l'esplorazione): vedi fps.js
       var fp = document.createElement("script");
       fp.src = "/lupus3d/fps.js";
@@ -157,11 +199,36 @@ if(l.pathname===B)history.replaceState(null,"",B+"/"+l.search+l.hash);})();
       new MutationObserver(function () {
         if (!document.querySelector('[data-qa="landscape"]')) { startDistance = null; window.__lupusCamPose = null; window.__lupusPitch = null; }
       }).observe(document.body, { childList: true, subtree: true });
-      var deadline = Date.now() + 20000;
+      // Niente schermata iniziale né menu: una copertura a tinta unita finché non c'è il paesaggio (i clic qui sotto
+      // avvengono sotto di essa), poi sfuma via.
+      var cover = document.createElement("div");
+      cover.id = "lupus-esplora-cover";
+      cover.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:#6f9bd1;pointer-events:none;transition:opacity .6s ease;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px";
+      // il logo della schermata iniziale (bianco, con il suo alone scuro dietro) e un piccolo indicatore che gira
+      var spin = document.createElement("style");
+      spin.textContent = "@keyframes lupus-spin{to{transform:rotate(360deg)}}" +
+        "#lupus-esplora-cover .logo{position:relative;width:min(62vw,420px)}" +
+        "#lupus-esplora-cover .logo img{display:block;position:relative;z-index:1;width:100%;height:auto}" +
+        "#lupus-esplora-cover .logo img.glow{position:absolute;z-index:0;left:50%;top:50%;width:112%;transform:translate(-50%,-50%);opacity:.55}" + // the glow under the logo (positioned: it would paint over it)
+        "#lupus-esplora-cover .spinner{width:30px;height:30px;border-radius:50%;border:3px solid rgba(255,255,255,.3);border-top-color:#fff;animation:lupus-spin .9s linear infinite}";
+      document.head.appendChild(spin);
+      cover.innerHTML = '<div class="logo"><img class="glow" alt="" src="/lupus3d/assets/assets/brand/home-logo-glow.d2d52b5574bbab0bbb43dcaf728b38c9.webp">' +
+        '<img alt="Lupus in Tabula" src="/lupus3d/assets/assets/brand/logo.9fbfebbb9357adb2327ccce68b682d30.webp"></div><div class="spinner"></div>';
+      (document.body || document.documentElement).appendChild(cover);
+      var uncover = function () {
+        if (!cover.parentNode) return;
+        cover.style.opacity = "0";
+        setTimeout(function () { if (cover.parentNode) cover.parentNode.removeChild(cover); }, 700);
+      };
+      var deadline = Date.now() + 60000; // slow machines (and headless renders) can take long to boot
       var step = "menu";
+      var skipped = false;
       var timer = setInterval(function () {
-        if (Date.now() > deadline) return clearInterval(timer);
-        if (document.querySelector('[data-qa="landscape"]')) return clearInterval(timer);
+        if (Date.now() > deadline) { uncover(); return clearInterval(timer); }
+        // L'ingresso del villaggio (torri e case che cadono e si posano, modulo 968 di __common): saltato, come
+        // fa il gioco stesso con skipEntrance(); appena il bundle c'è, prima che la scena parta
+        if (!skipped && window.__r) { try { window.__r(968).skipEntrance(); skipped = true; } catch (e) { /* not yet */ } }
+        if (document.querySelector('[data-qa="landscape"]')) { setTimeout(uncover, 250); return clearInterval(timer); }
         if (step === "menu") {
           var btn = document.querySelector('[data-qa="menu-button"]');
           if (btn) { btn.click(); step = "item"; }
@@ -170,9 +237,11 @@ if(l.pathname===B)history.replaceState(null,"",B+"/"+l.search+l.hash);})();
         var items = document.querySelectorAll('[role="button"], button, div');
         for (var i = 0; i < items.length; i++) {
           if (items[i].closest('[data-qa="explore-village"]')) continue; // the home's own button (it reloads with ?esplora)
-          if (items[i].textContent.trim() === "Esplora il villaggio") { items[i].click(); return; }
+          // Patch in __common (modulo 969, xt): i voli della camera verso il paesaggio nei primi secondi (l'ingresso,
+          // e quello che riparte quando il mondo finisce di caricarsi) partono già conclusi
+          if (items[i].textContent.trim() === "Esplora il villaggio") { window.__lupusSkipFlightUntil = Date.now() + 15000; items[i].click(); return; }
         }
-      }, 300);
+      }, 100);
     })();
   </script>
 </body>

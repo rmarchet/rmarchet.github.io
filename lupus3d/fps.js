@@ -479,6 +479,10 @@
       cycleHour();
       return;
     }
+    if ((ev.key === "-" || ev.code === "Minus" || ev.code === "NumpadSubtract") && !ev.repeat && !ev.metaKey && !ev.ctrlKey && inLandscape()) {
+      toggleSound();
+      return;
+    }
     if (ev.key === "Shift") document.body.classList.add("lupus-shift");
     if (!active) return;
     keys[ev.code] = true;
@@ -494,9 +498,10 @@
     document.body.classList.remove("lupus-shift");
   });
 
-  // Panorama: Shift + drag moves the camera (rig panBy, as the app's right-drag in free camera)
-  // instead of orbiting. The events are kept from the app's orbit drag (PanResponder in 1337).
+  // Panorama: Shift + drag moves the camera instead of orbiting: left-right along its right (rig panBy),
+  // up-down in height. The events are kept from the app's orbit drag (PanResponder in 1337).
   var panning = null; // { x, y } of the last pointer position while Shift-dragging
+  var panPrefD = null; // the orbit distance before the camera was brought down (Shift + drag up-down)
   window.addEventListener("pointerdown", function (ev) {
     if (active || !ev.shiftKey || ev.button !== 0 || !inLandscape() || !ensureRig()) return;
     panning = { x: ev.clientX, y: ev.clientY };
@@ -505,7 +510,42 @@
   }, true);
   window.addEventListener("pointermove", function (ev) {
     if (!panning) return;
-    rig.panBy(ev.clientX - panning.x, ev.clientY - panning.y);
+    var dx = ev.clientX - panning.x, dy = ev.clientY - panning.y;
+    // left-right: the rig's own pan, along the camera's right only
+    if (dx) rig.panBy(dx, 0);
+    // up-down: the camera goes straight up and down, its place on the map and its view's angle unchanged;
+    // as with the sideways pan the scene follows the pointer (drag down: the scene goes down, the camera
+    // up). The rig orbits a target at a distance: moving the eye down along the vertical means moving the
+    // target down the same line of sight, and once that meets the ground, drawing the target nearer (the
+    // distance shrinks), so the camera can come right down to the ground; going up, the distance grows
+    // back to what it was when the drag began. The rig still keeps the eye a little over the ground and
+    // out of the houses (Dt / At in module 969).
+    if (dy) {
+      if (!pose() || !window.__lupusWorld) rig.orbitBy(0, 0); // exposes pose and world (Ot patch)
+      var P = pose(), W = window.__lupusWorld;
+      if (P && W) {
+        // the distance to grow back to going up: the largest the camera had before it came down (kept across
+        // drags, so a second drag up from the ground does not stay a few units from its target)
+        if (panning.d == null) panning.d = Math.max(P.distance, panPrefD || 0);
+        var focal = window.innerHeight / (2 * Math.tan((20 * Math.PI) / 180)); // the rig's 40 deg vertical field
+        var cp = Math.cos(P.pitch), sp = Math.sin(P.pitch), sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
+        var ex = P.tx + cp * sy * P.distance, ey = P.ty + sp * P.distance, ez = P.tz + cp * cy * P.distance;
+        ey += dy * Math.max(P.distance, 60) / focal;
+        // the target: where the line of sight, followed from the eye, comes within 2 u of the ground (or at
+        // the drag's starting distance, if it gets there first)
+        var d = panning.d;
+        var over = function (t) { var g = W.ground(ex - cp * sy * t, ez - cp * cy * t); return ey - sp * t - (isFinite(g) ? g : -1e9) - 2; };
+        for (var t0 = 0, t = 2; t < panning.d; t0 = t, t += Math.max(1, t * 0.03)) {
+          if (over(t) > 0) continue;
+          for (var k = 0; k < 12; k++) { var m = (t0 + t) / 2; if (over(m) > 0) t0 = m; else t = m; } // the steps are coarse: find the contact
+          d = Math.max(4, t0);
+          break;
+        }
+        P.distance = d;
+        P.tx = ex - cp * sy * d; P.ty = ey - sp * d; P.tz = ez - cp * cy * d;
+        rig.orbitBy(0, 0); // clamp and redraw
+      }
+    }
     panning.x = ev.clientX;
     panning.y = ev.clientY;
     ev.stopPropagation();
@@ -513,6 +553,7 @@
   ["pointerup", "pointercancel"].forEach(function (type) {
     window.addEventListener(type, function (ev) {
       if (!panning) return;
+      if (panning.d != null) panPrefD = panning.d;
       panning = null;
       ev.stopPropagation();
     }, true);
@@ -627,13 +668,13 @@
     hud.id = "lupus-fp-hud";
     hud.innerHTML = "<b>Prima persona</b><br>Click: cattura mouse &middot; Mouse: guarda<br>" +
       "WASD / frecce: cammina &middot; Q/E: gira &middot; Shift: corri<br>Spazio: salta &middot; Esc: libera mouse &middot; F: esci<br>" +
-      "N: notte / giorno / ciclo &middot; H: nascondi questo pannello";
+      "N: notte / giorno / ciclo &middot; &minus;: suoni &middot; H: nascondi questo pannello";
     var cross = document.createElement("div");
     cross.id = "lupus-fp-cross";
     var tip = document.createElement("div");
     tip.id = "lupus-fp-tip";
     tip.innerHTML = "Premi F per la prima persona<br>Trascina: ruota (anche su/giù)<br>" +
-      "Shift + trascina: sposta la camera<br>N: notte / giorno / ciclo<br>H: nascondi";
+      "Shift + trascina: sposta la camera (destra-sinistra, su-giù)<br>N: notte / giorno / ciclo<br>&minus;: suoni sì / no<br>H: nascondi";
     document.body.appendChild(hud);
     document.body.appendChild(cross);
     document.body.appendChild(tip);
@@ -675,4 +716,383 @@
     try { window.__r(812).setSkyDebug({}); } catch (e) { /* settings unavailable */ }
     try { window.__r(981).toast.info(HOURS[hourIndex].name); } catch (e) { /* no toast */ }
   }
+
+  // ---- Sound effects (key "-" in the landscape, remembered): Web Audio, one master gain.
+  // The light comes from the World bundle (window.__lupusDaylight: 0 night ... 1 day, patched where uDay
+  // is set), the season from window.__lupusSeasonNow (weights spring, summer, autumn, winter).
+  //   crickets: night-loop.mp3 looped, very soft, at night and in summer only (volume x the summer weight)
+  //   rooster:  rooster.mp3 once at each dawn (the light rising past DAWN), every season
+  //   sheep:    sheep-….mp3 now and then near the sheepfold (FOLD), every season and hour
+  //   river:    soothing-river-flow-….mp3 looped all along the river, by the distance from it (RIVER)
+  //   cicadas:  cicadas-18654.mp3 by day in summer (volume x the summer weight); 5 min long, so streamed
+  //             through an <audio> element rather than decoded whole (~110 MB)
+  //   ghost:    ghost-487677.mp3 once as a ghost rises over a grave at night, if the camera is near (GHOST)
+  //   bell:     church-bell-329569.mp3 at each sunset (the light falling past DUSK), every season; loudest at the
+  //             village's centre, fainter and muffled farther off (BELL)
+  //   birds:    birds-chirping-201697.mp3 looped in spring, from dawn to dusk (volume x the spring weight, BIRDS_LIGHT)
+  //   rain:     gentle-rain-437316.mp3 looped in autumn, only while the rain is seen: the World bundle's weather
+  //             comes and goes over minutes (window.__lupusWeatherN, amount smoothstep(RAIN_SHOWER), as the drops drawn), weather not off
+  //   wind:     winter-wind-305577.mp3 looped in winter, day and night (volume x the winter weight), in slow gusts
+  //   frogs:    frogs-26828.mp3 looped near the river, every season but winter (FROGS)
+  //   mill:     watermill-75266.mp3 looped, softer, near the water mill (MILL_SOUND)
+  //   wolves:   wolf-howl-2-….mp3 at night, now and then; louder and more often nearer the north woods (WOODS)
+  var SOUND_KEY = "lupus-sound";
+  var SOUNDS = {
+    crickets: { src: "/lupus3d/assets/assets/audio/night-loop.c31bb66eb55784fd44e7cd0268a7a16a.mp3", volume: 0.12 },
+    rooster: { src: "/lupus3d/assets/assets/audio/rooster.7c365a57b4ce9fc29ecb9a47c6511bc7.mp3", volume: 0.3 },
+    sheep: { src: "/lupus3d/assets/assets/audio/sheep-01KK1JVJ142XDMQCS6D5BDHZ30.mp3", volume: 0.5 },
+    river: { src: "/lupus3d/assets/assets/audio/soothing-river-flow-372456.mp3", volume: 0.3 },
+    ghost: { src: "/lupus3d/assets/assets/audio/ghost-487677.mp3", volume: 0.18 },
+    bell: { src: "/lupus3d/assets/assets/audio/church-bell-329569.mp3", volume: 0.55, repeat: 2, every: 4.8 }, // rung repeat times, every s
+    birds: { src: "/lupus3d/assets/assets/audio/birds-chirping-201697.mp3", volume: 0.15 },
+    rain: { src: "/lupus3d/assets/assets/audio/gentle-rain-437316.mp3", volume: 0.6 },
+    wind: { src: "/lupus3d/assets/assets/audio/winter-wind-305577.mp3", volume: 0.2 },
+    cicadas: { src: "/lupus3d/assets/assets/audio/cicadas-18654.mp3", volume: 0.1 },
+    frogs: { src: "/lupus3d/assets/assets/audio/frogs-26828.mp3", volume: 0.18 },
+    mill: { src: "/lupus3d/assets/assets/audio/watermill-75266.mp3", volume: 0.16 },
+    wolf: { src: "/lupus3d/assets/assets/audio/wolf-howl-2-359870.mp3", volume: [0.08, 0.45] }, // far ... at the woods
+  };
+  // the river: its flow, all along its course (tools/land/river.mjs WAYPOINTS, the line it wanders round by
+  // ~10 u), a loop always running whose volume, muffling and side follow the distance from the water
+  var RIVER = {
+    course: [[1080, -4000], [1060, -1600], [1050, -1000], [1020, -760], [960, -520], [900, -330], [790, -220], [640, -190], [500, -170], [400, -130], [357, -40], [347, 80], [345, 200], [390, 330], [430, 520], [460, 900], [480, 1600], [500, 4000]],
+    near: 30, far: 260, // from its centre line: full volume within near, silent past far
+    muffle: [700, 12000], // low-pass (Hz): far, near
+  };
+  // the frogs: by the river only (closer than its flow is heard), every season but winter
+  var FROGS = { near: 15, far: 110, muffle: [900, 12000] };
+  // the water mill (tools/land/props.json mill.centre): its wheel's creak and splash, a loop heard near it
+  var MILL_SOUND = { at: [411, 291], near: 25, far: 160, muffle: [900, 12000] };
+  // the wolves: at night, now and then, a howl from the woods north of the village (tools/props/forest.mjs
+  // FOREST.outline): faint, muffled and rare from afar; louder, clearer and more often nearer the woods
+  var WOODS = {
+    outline: [[-430, -1650], [10, -1650], [-30, -1300], [30, -1050], [-10, -900], [20, -800], [-20, -700], [10, -600], [-30, -500], [-90, -450], [-160, -440], [-240, -460], [-310, -510], [-370, -620], [-390, -720], [-470, -830], [-600, -860], [-720, -790], [-800, -640], [-820, -480], [-790, -390], [-860, -330], [-960, -410], [-1020, -600], [-990, -800], [-890, -960], [-730, -1080], [-600, -1250], [-520, -1450]],
+    near: 30, far: 500, // distance from the woods' edge: loudest within near, faintest past far
+    every: [[40, 90], [12, 25]], // seconds between howls: far, near
+    muffle: [900, 9000], // low-pass (Hz): far, near
+    night: 0.5, // how dark (0 day ... 1 night) before they howl
+  };
+  // the sheep: bleats now and then while the camera is near the sheepfold (tools/land/props.json
+  // sheepfold), louder nearer, panned to its side of the view
+  var FOLD = { at: [-285, -290], near: 40, far: 250, every: [6, 14] }; // full volume within near, silent past far; seconds between bleats
+  var NIGHT = [0.12, 0.4]; // daylight: full crickets below the first, none over the second
+  var DAY = [0.5, 0.85];
+  var BIRDS_LIGHT = [0.15, 0.45]; // daylight: no birds below the first (night), full over the second (from the dawn on) // daylight: no cicadas below the first, full over the second
+  // the ghosts: the World bundle publishes them (window.__lupusGhosts: { slot, life, x, y, z, shown }, patched in its
+  // ghost scene's frame); each one heard as it rises, softly, within far of the camera
+  var GHOST = { near: 15, far: 140, muffle: [1200, 12000] };
+  var DUSK = 0.7, DUSK_REARM = 0.9; // the bell rings when the light falls past DUSK; again after it rose over DUSK_REARM
+  var BELL = { at: [-50, -60], near: 120, far: 1500, muffle: [700, 12000], least: 0.06 }; // the village's centre; least: the volume share at far
+  var DAWN = 0.25, DAWN_REARM = 0.1; // the rooster crows when the light rises past DAWN; again after it fell under DAWN_REARM
+  var soundOn = false, ctx = null, master = null, buffers = {}, cricketGain = null, cicadaGain = null, windGain = null, rainGain = null, birdGain = null, soundTimer = 0;
+  var duskArmed = false, tolls = 0, lastBell = null, ghostsHeard = 0, ghostsSeen = {}, lastGhost = null;
+  var lastLight = null, dawnArmed = false, crows = 0, bleats = 0, nextBleat = 0, foldDist = null, howls = 0, nextHowl = 0, woodsDist = null;
+  var river = null, riverDist = null, ticks = 0, mill = null, millDist = null, frogs = null;
+  // for checks (tools, console): the state of the sound
+  window.__lupusSoundState = function () {
+    return { on: soundOn, context: ctx ? ctx.state : "none", crickets: cricketGain ? +cricketGain.gain.value.toFixed(4) : 0, cicadas: cicadaGain ? +cicadaGain.gain.value.toFixed(4) : 0, wind: windGain ? +windGain.gain.value.toFixed(4) : 0, rain: rainGain ? +rainGain.gain.value.toFixed(4) : 0, shower: lastRain, birds: birdGain ? +birdGain.gain.value.toFixed(4) : 0, crows: crows, tolls: tolls, ghosts: ghostsHeard, ghost: lastGhost, bell: lastBell, howls: howls, woods: woodsDist == null ? null : Math.round(woodsDist), river: riverDist == null ? null : Math.round(riverDist), riverGain: river ? +river.gain.gain.value.toFixed(4) : 0, frogsGain: frogs ? +frogs.gain.gain.value.toFixed(4) : 0, mill: millDist == null ? null : Math.round(millDist), millGain: mill ? +mill.gain.gain.value.toFixed(4) : 0, bleats: bleats, fold: foldDist == null ? null : Math.round(foldDist), light: lastLight, dawnArmed: dawnArmed };
+  };
+  try { soundOn = localStorage.getItem(SOUND_KEY) === "1"; } catch (e) { /* storage unavailable */ }
+
+  var RAIN_SHOWER = [0.5, 0.8], RAIN_CURVE = 0.64, lastRain = 0; // RAIN_CURVE: volume = full x amount^0.64, so 6% of the drops already give 1/6 (0.1 of 0.6)
+  // the drawn rain's amount over the weather noise (World bundle)
+  function smooth(a, b, x) { var t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+  function loadSound(name) {
+    if (buffers[name]) return buffers[name];
+    buffers[name] = fetch(SOUNDS[name].src).then(function (r) { return r.arrayBuffer(); })
+      .then(function (b) { return ctx.decodeAudioData(b); });
+    return buffers[name];
+  }
+  function startSound() {
+    if (!ctx) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      ctx = new AC();
+      master = ctx.createGain(); master.connect(ctx.destination);
+      cricketGain = ctx.createGain(); cricketGain.gain.value = 0; cricketGain.connect(master);
+      cicadaGain = ctx.createGain(); cicadaGain.gain.value = 0; cicadaGain.connect(master);
+      windGain = ctx.createGain(); windGain.gain.value = 0; windGain.connect(master);
+      rainGain = ctx.createGain(); rainGain.gain.value = 0; rainGain.connect(master);
+      birdGain = ctx.createGain(); birdGain.gain.value = 0; birdGain.connect(master);
+      loadSound("birds").then(function (buf) {
+        var src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(birdGain); src.start();
+      }).catch(function () { /* no birds */ });
+      loadSound("rain").then(function (buf) {
+        var src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(rainGain); src.start();
+      }).catch(function () { /* no rain */ });
+      loadSound("wind").then(function (buf) {
+        var src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(windGain); src.start();
+      }).catch(function () { /* no wind */ });
+      try {
+        var el = new Audio(SOUNDS.cicadas.src); el.loop = true; el.crossOrigin = "anonymous"; el.preload = "auto";
+        ctx.createMediaElementSource(el).connect(cicadaGain);
+        cicadaGain.el = el;
+      } catch (e) { /* no cicadas */ }
+      river = placeLoop("river", RIVER.muffle[0]);
+      mill = placeLoop("mill", MILL_SOUND.muffle[0]);
+      frogs = placeLoop("frogs", FROGS.muffle[0]);
+      loadSound("crickets").then(function (buf) {
+        var src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(cricketGain); src.start();
+      }).catch(function () { /* no crickets */ });
+      loadSound("rooster").catch(function () { /* no rooster */ });
+      loadSound("sheep").catch(function () { /* no sheep */ });
+      loadSound("wolf").catch(function () { /* no wolves */ });
+      loadSound("river").catch(function () { /* no river */ });
+      loadSound("mill").catch(function () { /* no mill */ });
+      loadSound("bell").catch(function () { /* no bell */ });
+      loadSound("ghost").catch(function () { /* no ghost */ });
+      loadSound("frogs").catch(function () { /* no frogs */ });
+    }
+    if (ctx.state !== "running") ctx.resume();
+    if (cicadaGain && cicadaGain.el) cicadaGain.el.play().catch(function () { /* not yet */ });
+    master.gain.setTargetAtTime(1, ctx.currentTime, 0.3);
+    if (!soundTimer) soundTimer = setInterval(soundTick, 250);
+  }
+  function stopSound() {
+    if (ctx) { master.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(function () { if (!soundOn && ctx) { ctx.suspend(); if (cicadaGain && cicadaGain.el) cicadaGain.el.pause(); } }, 800); }
+  }
+  // the camera's eye on the map and its right (x, z), from the rig's pose (as in the Shift drag)
+  function hearer() {
+    var P = pose();
+    if (!P) { try { ensureRig(); } catch (e) { /* not ready */ } P = pose(); }
+    if (!P) return null;
+    var cp = Math.cos(P.pitch), sy = Math.sin(P.yaw), cy = Math.cos(P.yaw);
+    return { x: P.tx + cp * sy * P.distance, z: P.tz + cp * cy * P.distance, right: [cy, -sy] };
+  }
+  function sheepTick(audible) {
+    if (!audible || !ctx) { nextBleat = 0; return; }
+    var h = hearer();
+    if (!h) return;
+    var dx = FOLD.at[0] - h.x, dz = FOLD.at[1] - h.z, d = Math.hypot(dx, dz);
+    foldDist = d;
+    var now = performance.now() / 1000;
+    if (d > FOLD.far) { nextBleat = 0; return; }
+    if (!nextBleat) nextBleat = now + 1 + Math.random() * 3; // soon after coming near
+    if (now < nextBleat) return;
+    nextBleat = now + FOLD.every[0] + Math.random() * (FOLD.every[1] - FOLD.every[0]);
+    var vol = SOUNDS.sheep.volume * (1 - smooth(FOLD.near, FOLD.far, d)) * (0.75 + 0.25 * Math.random());
+    var pan = d > 1 ? Math.max(-1, Math.min(1, (dx * h.right[0] + dz * h.right[1]) / d)) * 0.8 : 0;
+    loadSound("sheep").then(function (buf) {
+      var g = ctx.createGain(); g.gain.value = vol;
+      var out = g;
+      if (ctx.createStereoPanner) { var sp = ctx.createStereoPanner(); sp.pan.value = pan; g.connect(sp); out = sp; }
+      out.connect(master);
+      var src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = 0.94 + 0.12 * Math.random(); // a different sheep each time
+      src.connect(g); src.start(); bleats++;
+    }).catch(function () { /* no sheep */ });
+  }
+  // distance from (x, z) to the woods' edge (0 inside) and the nearest point of it
+  function toWoods(x, z) {
+    var o = WOODS.outline, inside = false, best = Infinity, bx = x, bz = z;
+    for (var i = 0, j = o.length - 1; i < o.length; j = i++) {
+      var xi = o[i][0], zi = o[i][1], xj = o[j][0], zj = o[j][1];
+      if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+      var ex = xj - xi, ez = zj - zi, t = Math.max(0, Math.min(1, ((x - xi) * ex + (z - zi) * ez) / (ex * ex + ez * ez)));
+      var px = xi + t * ex, pz = zi + t * ez, d = Math.hypot(x - px, z - pz);
+      if (d < best) { best = d; bx = px; bz = pz; }
+    }
+    return { d: inside ? 0 : best, at: [bx, bz] };
+  }
+  function toLine(line, x, z) {
+    var best = Infinity, bx = x, bz = z;
+    for (var i = 1; i < line.length; i++) {
+      var xi = line[i - 1][0], zi = line[i - 1][1], ex = line[i][0] - xi, ez = line[i][1] - zi;
+      var t = Math.max(0, Math.min(1, ((x - xi) * ex + (z - zi) * ez) / (ex * ex + ez * ez)));
+      var px = xi + t * ex, pz = zi + t * ez, d = Math.hypot(x - px, z - pz);
+      if (d < best) { best = d; bx = px; bz = pz; }
+    }
+    return { d: best, at: [bx, bz] };
+  }
+  // a loop heard from a place: low-pass -> gain -> panner -> master, silent until a tick sets it
+  function placeLoop(name, cut) {
+    var n = { lp: ctx.createBiquadFilter(), gain: ctx.createGain(), pan: ctx.createStereoPanner ? ctx.createStereoPanner() : null };
+    n.lp.type = "lowpass"; n.lp.frequency.value = cut; n.gain.gain.value = 0;
+    n.lp.connect(n.gain);
+    if (n.pan) { n.gain.connect(n.pan); n.pan.connect(master); } else n.gain.connect(master);
+    loadSound(name).then(function (buf) {
+      var src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(n.lp); src.start();
+    }).catch(function () { /* no sound */ });
+    return n;
+  }
+  // set a place loop from the hearer h and the place's nearest point r ({ d, at }): volume, muffling, side
+  function placeSet(n, h, r, P, volume) {
+    var close = h ? 1 - smooth(P.near, P.far, r.d) : 0;
+    if (h) {
+      n.lp.frequency.setTargetAtTime(P.muffle[0] * Math.pow(P.muffle[1] / P.muffle[0], close), ctx.currentTime, 0.5);
+      if (n.pan) {
+        var dx = r.at[0] - h.x, dz = r.at[1] - h.z, dd = Math.hypot(dx, dz);
+        // at the place itself: from all round; farther: from its side of the view
+        var side = dd > 1 ? (dx * h.right[0] + dz * h.right[1]) / dd : 0;
+        n.pan.pan.setTargetAtTime(side * 0.7 * smooth(P.near * 0.5, P.near * 2, r.d), ctx.currentTime, 0.4);
+      }
+    }
+    n.gain.gain.setTargetAtTime(volume * close, ctx.currentTime, 0.6);
+  }
+  function millTick(audible) {
+    if (!ctx || !mill) return;
+    var h = audible ? hearer() : null, r = null;
+    if (h) { r = { d: Math.hypot(MILL_SOUND.at[0] - h.x, MILL_SOUND.at[1] - h.z), at: MILL_SOUND.at }; millDist = r.d; }
+    placeSet(mill, h, r, MILL_SOUND, SOUNDS.mill.volume);
+  }
+  function riverTick(audible) {
+    if (!ctx || !river) return;
+    var h = audible ? hearer() : null, r = null;
+    if (h) { r = toLine(RIVER.course, h.x, h.z); riverDist = r.d; }
+    placeSet(river, h, r, RIVER, SOUNDS.river.volume);
+    // the frogs along the same water, silent in winter (x 1 - its weight)
+    if (frogs) {
+      var season = window.__lupusSeasonNow, winter = season ? season.w : 0;
+      placeSet(frogs, h, r, FROGS, SOUNDS.frogs.volume * (1 - winter));
+    }
+  }
+  function wolfTick(audible, dark) {
+    if (!audible || !ctx || dark < WOODS.night) { nextHowl = 0; return; }
+    var h = hearer();
+    if (!h) return;
+    var w = toWoods(h.x, h.z), close = 1 - smooth(WOODS.near, WOODS.far, w.d);
+    woodsDist = w.d;
+    var now = performance.now() / 1000;
+    var gap = function () { var a = WOODS.every[0], b = WOODS.every[1], lo = a[0] + (b[0] - a[0]) * close, hi = a[1] + (b[1] - a[1]) * close; return lo + Math.random() * (hi - lo); };
+    if (!nextHowl) nextHowl = now + 0.3 * gap(); // the first a while after night falls (or on coming)
+    if (now > nextHowl + 60) nextHowl = now + 0.3 * gap(); // came nearer meanwhile: no long wait from afar
+    if (now < nextHowl) return;
+    nextHowl = now + gap();
+    var V = SOUNDS.wolf.volume, vol = (V[0] + (V[1] - V[0]) * close) * (0.8 + 0.2 * Math.random());
+    var dx = w.at[0] - h.x, dz = w.at[1] - h.z, dd = Math.hypot(dx, dz);
+    var pan = w.d > 5 && dd > 1 ? Math.max(-1, Math.min(1, (dx * h.right[0] + dz * h.right[1]) / dd)) * 0.7 : (Math.random() - 0.5) * 0.8;
+    var cut = WOODS.muffle[0] * Math.pow(WOODS.muffle[1] / WOODS.muffle[0], close);
+    loadSound("wolf").then(function (buf) {
+      var lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = cut;
+      var g = ctx.createGain(); g.gain.value = vol;
+      lp.connect(g);
+      var out = g;
+      if (ctx.createStereoPanner) { var sp = ctx.createStereoPanner(); sp.pan.value = pan; g.connect(sp); out = sp; }
+      out.connect(master);
+      var src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = 0.92 + 0.14 * Math.random(); // another wolf each time
+      src.connect(lp); src.start(); howls++;
+    }).catch(function () { /* no wolves */ });
+  }
+  function ghostTick(audible, dark) {
+    var list = window.__lupusGhosts || [], now = {};
+    for (var k = 0; k < list.length; k++) {
+      var gh = list[k], key = gh.slot;
+      now[key] = true;
+      if (ghostsSeen[key] || gh.life > 0.3) continue; // already heard (or found halfway up: not at its rising)
+      ghostsSeen[key] = true;
+      if (!audible || !ctx || dark < 0.5) continue;
+      var h = hearer();
+      if (!h) continue;
+      var dx = gh.x - h.x, dz = gh.z - h.z, d = Math.hypot(dx, dz);
+      if (d > GHOST.far) continue;
+      var close = 1 - smooth(GHOST.near, GHOST.far, d), vol = SOUNDS.ghost.volume * close;
+      var pan = d > 1 ? Math.max(-1, Math.min(1, (dx * h.right[0] + dz * h.right[1]) / d)) * 0.8 : 0;
+      var cut = GHOST.muffle[0] * Math.pow(GHOST.muffle[1] / GHOST.muffle[0], close);
+      lastGhost = { d: Math.round(d), volume: +vol.toFixed(3) };
+      playOnce("ghost", vol, pan, cut, 0.9 + 0.2 * Math.random());
+      ghostsHeard++;
+    }
+    for (var s in ghostsSeen) if (!now[s]) delete ghostsSeen[s]; // gone: the next one over that grave is new
+  }
+  // one sound, once: low-pass -> gain -> panner -> master
+  function playOnce(name, vol, pan, cut, rate) {
+    loadSound(name).then(function (buf) {
+      var lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = cut;
+      var g = ctx.createGain(); g.gain.value = vol; lp.connect(g);
+      var out = g;
+      if (ctx.createStereoPanner) { var sp = ctx.createStereoPanner(); sp.pan.value = pan; g.connect(sp); out = sp; }
+      out.connect(master);
+      var src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate || 1; src.connect(lp); src.start();
+    }).catch(function () { /* no sound */ });
+  }
+  function soundTick() {
+    var light = window.__lupusDaylight;
+    if (typeof light !== "number") return;
+    ticks++;
+    var here = soundOn && (inLandscape() || window.__lupusSoundForce) && !document.hidden; // __lupusSoundForce: for checks
+    sheepTick(here);
+    riverTick(here);
+    millTick(here);
+    wolfTick(here, 1 - smooth(NIGHT[0], NIGHT[1], light));
+    ghostTick(here, 1 - smooth(NIGHT[0], NIGHT[1], light));
+    var season = window.__lupusSeasonNow, summer = season ? season.y : 0;
+    var audible = here;
+    if (ctx && cricketGain) cricketGain.gain.setTargetAtTime(audible ? SOUNDS.crickets.volume * summer * (1 - smooth(NIGHT[0], NIGHT[1], light)) : 0, ctx.currentTime, 1.2);
+    if (ctx && birdGain) birdGain.gain.setTargetAtTime(audible ? SOUNDS.birds.volume * (season ? season.x : 0) * smooth(BIRDS_LIGHT[0], BIRDS_LIGHT[1], light) : 0, ctx.currentTime, 1.5);
+    if (ctx && rainGain) {
+      var shower = window.__lupusWeatherN == null ? 0 : smooth(RAIN_SHOWER[0], RAIN_SHOWER[1], window.__lupusWeatherN);
+      var raining = window.__lupusWeatherOff ? 0 : smooth(0.4, 0.6, season ? season.z : 0) * Math.pow(shower, RAIN_CURVE); // as the rain drawn, light rain already heard
+      lastRain = +shower.toFixed(3);
+      rainGain.gain.setTargetAtTime(audible ? SOUNDS.rain.volume * raining : 0, ctx.currentTime, 1.5);
+    }
+    if (ctx && windGain) {
+      var winter = season ? season.w : 0, t = performance.now() / 1000;
+      var gust = 0.75 + 0.15 * Math.sin(t / 7.3) + 0.1 * Math.sin(t / 2.9 + 1.3); // slow swells over the loop
+      windGain.gain.setTargetAtTime(audible ? SOUNDS.wind.volume * winter * gust : 0, ctx.currentTime, 1.5);
+    }
+    if (ctx && cicadaGain) cicadaGain.gain.setTargetAtTime(audible ? SOUNDS.cicadas.volume * summer * smooth(DAY[0], DAY[1], light) : 0, ctx.currentTime, 1.5);
+    // dawn: armed in the dark, fires once as the light rises past DAWN
+    // sunset: armed in full day, rings once as the light falls past DUSK
+    if (light > DUSK_REARM && ticks > 20) duskArmed = true;
+    if (duskArmed && lastLight !== null && lastLight > DUSK && light <= DUSK) {
+      duskArmed = false;
+      if (audible && ctx) ringBell();
+    }
+    if (light < DAWN_REARM && ticks > 20) dawnArmed = true; // not in the first seconds: the light starts dark and rises as the page opens
+    if (dawnArmed && lastLight !== null && lastLight < DAWN && light >= DAWN) {
+      dawnArmed = false;
+      if (audible && ctx) loadSound("rooster").then(function (buf) {
+        var g = ctx.createGain(); g.gain.value = SOUNDS.rooster.volume; g.connect(master);
+        var src = ctx.createBufferSource(); src.buffer = buf; src.connect(g); src.start(); crows++;
+      }).catch(function () { /* no rooster */ });
+    }
+    lastLight = light;
+  }
+  // the church bell, heard from the village's centre: louder and clearer nearer, from its side of the view
+  function ringBell() {
+    var h = hearer(), d = 0, pan = 0;
+    if (h) {
+      var dx = BELL.at[0] - h.x, dz = BELL.at[1] - h.z;
+      d = Math.hypot(dx, dz);
+      pan = d > 1 ? Math.max(-1, Math.min(1, (dx * h.right[0] + dz * h.right[1]) / d)) * 0.7 * smooth(BELL.near * 0.5, BELL.near * 2, d) : 0;
+    }
+    var close = 1 - smooth(BELL.near, BELL.far, d), vol = SOUNDS.bell.volume * (BELL.least + (1 - BELL.least) * close);
+    var cut = BELL.muffle[0] * Math.pow(BELL.muffle[1] / BELL.muffle[0], close);
+    lastBell = { d: Math.round(d), volume: +vol.toFixed(3), muffle: Math.round(cut) };
+    loadSound("bell").then(function (buf) {
+      var lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = cut;
+      var g = ctx.createGain(); g.gain.value = vol; lp.connect(g);
+      var out = g;
+      if (ctx.createStereoPanner) { var sp = ctx.createStereoPanner(); sp.pan.value = pan; g.connect(sp); out = sp; }
+      out.connect(master);
+      for (var k = 0; k < SOUNDS.bell.repeat; k++) {
+        var src = ctx.createBufferSource(); src.buffer = buf; src.connect(lp); src.start(ctx.currentTime + k * SOUNDS.bell.every);
+      }
+      tolls++;
+    }).catch(function () { /* no bell */ });
+  }
+  window.__lupusRingBell = function () { if (ctx) ringBell(); }; // for checks
+  function toggleSound() {
+    soundOn = !soundOn;
+    try { localStorage.setItem(SOUND_KEY, soundOn ? "1" : "0"); } catch (e) { /* storage unavailable */ }
+    soundOn ? startSound() : stopSound();
+    try { window.__r(981).toast.info(soundOn ? "Suoni attivi" : "Suoni spenti"); } catch (e) { /* no toast */ }
+  }
+  // the light is followed even while silent (so turning the sound on at dawn does not crow at once)
+  soundTimer = setInterval(soundTick, 250);
+  // remembered "on": the browser lets sound start only after a gesture, so it starts at the first one
+  if (soundOn) {
+    var firstGesture = function (ev) {
+      if (ev.type === "keydown" && (ev.key === "-" || ev.code === "Minus" || ev.code === "NumpadSubtract")) return; // that key toggles it itself
+      document.removeEventListener("pointerdown", firstGesture, true);
+      document.removeEventListener("keydown", firstGesture, true);
+      if (soundOn) startSound();
+    };
+    document.addEventListener("pointerdown", firstGesture, true);
+    document.addEventListener("keydown", firstGesture, true);
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (!ctx) return;
+    var el = cicadaGain && cicadaGain.el;
+    if (document.hidden) { ctx.suspend(); if (el) el.pause(); } else if (soundOn) { ctx.resume(); if (el) el.play().catch(function () { /* not yet */ }); }
+  });
 })();
