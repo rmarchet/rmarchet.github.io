@@ -11,6 +11,60 @@ var l=window.location;if(l.search.slice(0,2)==="?/"){var r=l.search.slice(1).spl
 history.replaceState(null,"",B+r[0]+(r.length>1?"?"+r.slice(1).join("&"):"")+l.hash);}
 if(l.pathname===B)history.replaceState(null,"",B+"/"+l.search+l.hash);})();
 </script>
+    <!-- LOCAL: le regolazioni (ombre, stile, erba, fotogrammi, suoni, prima persona), prima di tutto il resto:
+         site/config.js (generato da config/ con `npm run world`) e site/tuning.js, che le applica -->
+    <script src="/lupus3d/config.js"></script>
+    <script src="/lupus3d/tuning.js"></script>
+    <script>
+      // Fotogrammi da fermo (2026-12-08): il gioco ridisegna sempre tutta la scena (nuvole, acqua, fumo, animali si
+      // muovono) e su un Mac teneva la GPU al massimo. Ogni requestAnimationFrame passa da qui, raccolto in un solo
+      // giro per fotogramma: da fermo al massimo idleFps (30) fotogrammi al secondo, a frequenza piena per holdMs (1,5 s)
+      // dopo un input (tasti, rotella, tocchi, trascinare col mouse premuto: non il solo passarci sopra), finché un
+      // tasto resta premuto (WASD in prima persona) e mentre la camera si sposta da sé (i voli: la posa cambia).
+      // ?fps=full o window.__lupusFrameCap.idleFps = 0: senza limite.
+      // Finestra non in primo piano (2026-12-08): il disegno si ferma (blurFps 0; un numero: quei fotogrammi al secondo)
+      // e riparte appena la finestra torna in primo piano o ci si clicca; all'avvio la si dà in primo piano (i test
+      // senza finestra non ricevono mai il focus). Cambiare scheda lo ferma già il browser.
+      // Risoluzione (2026-12-08): il canvas al massimo 1,5 pixel per pixel CSS (un Retina disegnava 2x2: il 78% di pixel
+      // in più, filtro e ombre su ognuno); ?dpr=N per cambiarlo (?dpr=2 com'era). Letto dal World bundle (patch in
+      // tools/patches/world-style-patch.py, calcolo del dpr di React Three Fiber).
+      window.__lupusMaxDpr = (function () { var m = /[?&]dpr=([0-9.]+)/.exec(location.search); if (m) return +m[1]; var F = (window.__lupusTuning || {}).fotogrammi || {}; return F.maxDpr != null ? F.maxDpr : 1.5; })();
+      (function () {
+        var real = window.requestAnimationFrame.bind(window), cancelReal = window.cancelAnimationFrame.bind(window);
+        var F = (window.__lupusTuning || {}).fotogrammi || {}; // config/ (site/config.js)
+        var cap = (window.__lupusFrameCap = { idleFps: /[?&]fps=full(&|$)/.test(location.search) ? 0 : F.fermo != null ? F.fermo : 30, holdMs: F.dopoInput != null ? F.dopoInput : 1500, blurFps: F.sfondo != null ? F.sfondo : 0, blurred: false, skipped: 0, drawn: 0 });
+        var cbs = new Map(), nextId = 1, pending = 0, lastRun = -1e9, activeUntil = 0, down = {}, pose = "";
+        function poke() { activeUntil = performance.now() + cap.holdMs; }
+        ["keydown", "wheel", "touchstart", "touchmove", "pointerdown"].forEach(function (t) { addEventListener(t, poke, { passive: true, capture: true }); });
+        addEventListener("pointermove", function (e) { if (e.buttons) poke(); }, { passive: true, capture: true });
+        addEventListener("keydown", function (e) { down[e.code] = true; }, true);
+        addEventListener("keyup", function (e) { delete down[e.code]; poke(); }, true);
+        addEventListener("blur", function () { down = {}; cap.blurred = true; });
+        function wake() { if (!cap.blurred) return; cap.blurred = false; poke(); if (cbs.size && !pending) pending = real(run); }
+        addEventListener("focus", wake);
+        addEventListener("pointerdown", wake, true);
+        function moving() {
+          var p = window.__lupusCamPose, k = p ? [p.tx, p.ty, p.tz, p.yaw, p.pitch, p.distance].map(function (v) { return Math.round((v || 0) * 1000); }).join(",") : "";
+          var changed = k !== pose; pose = k;
+          return changed;
+        }
+        function run(t) {
+          pending = 0;
+          if (!cbs.size) return;
+          if (cap.blurred && !(cap.blurFps > 0)) { cap.skipped++; return; } // in the background: nothing drawn until wake()
+          if (cap.blurred && t - lastRun < 1000 / cap.blurFps - 2) { cap.skipped++; pending = real(run); return; }
+          var idle = cap.idleFps > 0 && performance.now() > activeUntil && !Object.keys(down).length;
+          if (idle && t - lastRun < 1000 / cap.idleFps - 2) { cap.skipped++; pending = real(run); return; } // not yet: wait for the next real frame
+          lastRun = t; cap.drawn++;
+          var batch = cbs; cbs = new Map();
+          batch.forEach(function (cb) { try { cb(t); } catch (e) { setTimeout(function () { throw e; }); } });
+          if (moving()) poke(); // the camera moved by itself: keep the full rate
+          if (cbs.size && !pending) pending = real(run);
+        }
+        window.requestAnimationFrame = function (cb) { var id = nextId++; cbs.set(id, cb); if (!pending) pending = real(run); return id; };
+        window.cancelAnimationFrame = function (id) { cbs.delete(id); if (!cbs.size && pending) { cancelReal(pending); pending = 0; } };
+      })();
+    </script>
     <meta charset="utf-8" />
     <meta
       name="viewport"
@@ -171,9 +225,22 @@ if(l.pathname===B)history.replaceState(null,"",B+"/"+l.search+l.hash);})();
       var fp = document.createElement("script");
       fp.src = "/lupus3d/fps.js";
       document.head.appendChild(fp);
+      // Erba vicino alla camera: vedi grass.js. Accesa da config/erba.mjs (attiva) o dall'URL (?erba=1, o
+      // init|build|manual per i test; ?erba=0 la spegne per una visita)
+      var EQ = new URLSearchParams(location.search).get("erba");
+      if (EQ !== null ? EQ !== "0" : !!(((window.__lupusTuning || {}).erba || {}).attiva)) {
+        window.__lupusGrassOn = true; // il World bundle tiene i vertici del terreno per grass.js
+        var gr = document.createElement("script");
+        gr.src = "/lupus3d/grass.js";
+        document.head.appendChild(gr);
+      }
       // Zoom lungo l'asse camera -> centro villaggio: cambia solo la distanza dell'orbita.
       // Fattore come nel modulo FreeCamera (1046): exp(deltaY * 0.0015).
-      var ZOOM_IN_LIMIT = 0.15; // distanza minima = 15% di quella iniziale
+      var ZT = (window.__lupusTuning || {}).esplora || {}; // config/ (site/config.js)
+      var ZOOM_IN_LIMIT = ZT.zoomMin != null ? ZT.zoomMin : 0.15; // distanza minima = 15% di quella iniziale
+      // distanza massima = 2 volte quella iniziale (~1650 u): si vede tutta la valle (fiume, campi, colli, bosco);
+      // oltre la foschia copre quasi tutto
+      var ZOOM_OUT_LIMIT = ZT.zoomMax != null ? ZT.zoomMax : 2;
       var startDistance = null;
       window.addEventListener("wheel", function (ev) {
         if (!document.querySelector('[data-qa="landscape"]')) return;
@@ -189,7 +256,7 @@ if(l.pathname===B)history.replaceState(null,"",B+"/"+l.search+l.hash);})();
             window.__lupusPitch = pose.pitch; // inclinazione da ripristinare quando non serve alzarla
           }
           var next = pose.distance * Math.exp(ev.deltaY * 0.0015);
-          pose.distance = Math.min(startDistance, Math.max(startDistance * ZOOM_IN_LIMIT, next));
+          pose.distance = Math.min(startDistance * ZOOM_OUT_LIMIT, Math.max(startDistance * ZOOM_IN_LIMIT, next));
           rig.orbitBy(0, 0); // applica clamp/collisioni e ridisegna
         } catch (e) {
           console.warn("zoom non disponibile", e);

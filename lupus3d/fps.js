@@ -11,23 +11,50 @@
 (function () {
   "use strict";
 
-  // Human scale: street-level doors are ~6.5-7 units tall, so eyes at ~90% of a door.
+  // The tunable values are in config/primaPersona.mjs (window.__lupusTuning.primaPersona, site/config.js, 2026-12-12),
+  // copied into the variables below at start and every 250 ms, so a change from the console is felt at once.
   // Going below the rig's normal ground clearances (eye 7.2, target 4.8) needs the first-person
   // patch in __common (module 969, Dt/At use 1 unit while window.__lupusFirstPerson is set).
-  var EYE_HEIGHT = 6; // world units (houses are ~25 wide, ~30-37 tall)
-  var WALK_SPEED = 21; // units per second (scaled with the eye height: same feel, human pace)
-  var RUN_SPEED = 54;
-  var BODY_RADIUS = 1; // keep this far from walls (alleys and stairs between houses are ~2-3 u wide)
-  var MOVE_STEP = 0.4; // longest move tested at once: walls in the height field are one 0.5 u cell thick
-  var MOUSE_SENSITIVITY = 0.0025; // radians per pixel
-  var MAX_LOOK_UP = (70 * Math.PI) / 180; // rig allows `look` up to 75 deg
-  var MAX_LOOK_DOWN = (40 * Math.PI) / 180; // more would push the target under the rig's ground clamp
-  var HEIGHT_SMOOTHING = 7; // how fast the eye follows ground height changes (1/s): kerbs and steps glide, not snap
-  var TURN_SPEED = 1.8; // radians per second for Q/E
-  var JUMP_HEIGHT = 3.6; // world units at the top of a jump (eye is 6 above ground)
-  var JUMP_TIME = 0.35; // seconds to reach the top
-  var GRAVITY = (2 * JUMP_HEIGHT) / (JUMP_TIME * JUMP_TIME);
-  var JUMP_SPEED = GRAVITY * JUMP_TIME;
+  var EYE_HEIGHT, WALK_SPEED, RUN_SPEED; // world units, units per second
+  // C: crouch while held, as in FPS games (2026-12-08): the eye goes down to CROUCH_EYE over CROUCH_TIME; the feet, the stairs and the
+  // walls work as standing (only the eye is lowered); slower, no running, no jumping
+  var CROUCH_EYE, CROUCH_TIME, CROUCH_SPEED;
+  var crouched = false, crouch = 0; // crouch: 0 standing .. 1 down, eased
+  var BODY_RADIUS; // keep this far from walls
+  var MOVE_STEP; // longest move tested at once
+  var MOUSE_SENSITIVITY; // radians per pixel
+  var MAX_LOOK_UP, MAX_LOOK_DOWN; // radians (degrees in the config)
+  var HEIGHT_SMOOTHING; // how fast the eye follows ground height changes (1/s)
+  var TURN_SPEED; // radians per second for Q/E
+  var JUMP_HEIGHT, JUMP_TIME, GRAVITY, JUMP_SPEED;
+  var STEP_UP, FALL_FROM, CLIMB, SPAWN_OFFSET, SPIKE, MAX_STEP, DEFAULT_GRAVES;
+  var JOY_R, JOY_DEAD, JOY_RUN, LOOK_TURN_RATE, LOOK_TILT_RATE, JOY_LEFT, JOY_BOTTOM, JOY_SIZE;
+  var FROG = {};
+  function syncFirstPerson() {
+    var P = (window.__lupusTuning || {}).primaPersona;
+    if (!P) return;
+    function num(v, d) { return typeof v === "number" ? v : d; }
+    var A = P.accucciato || {}, J = P.salto || {}, K = P.scatti || {}, T = P.tocco || {}, R = P.rana || {};
+    EYE_HEIGHT = num(P.occhi, EYE_HEIGHT); WALK_SPEED = num(P.passo, WALK_SPEED); RUN_SPEED = num(P.corsa, RUN_SPEED);
+    CROUCH_EYE = num(A.occhi, CROUCH_EYE); CROUCH_TIME = num(A.tempo, CROUCH_TIME); CROUCH_SPEED = num(A.velocita, CROUCH_SPEED);
+    BODY_RADIUS = num(P.corpo, BODY_RADIUS); MOVE_STEP = num(P.provaMossa, MOVE_STEP); MOUSE_SENSITIVITY = num(P.mouse, MOUSE_SENSITIVITY);
+    if (typeof P.guardaSu === "number") MAX_LOOK_UP = (P.guardaSu * Math.PI) / 180;
+    if (typeof P.guardaGiu === "number") MAX_LOOK_DOWN = (P.guardaGiu * Math.PI) / 180;
+    HEIGHT_SMOOTHING = num(P.seguiTerreno, HEIGHT_SMOOTHING); TURN_SPEED = num(P.girata, TURN_SPEED);
+    JUMP_HEIGHT = num(J.altezza, JUMP_HEIGHT); JUMP_TIME = num(J.tempo, JUMP_TIME);
+    GRAVITY = (2 * JUMP_HEIGHT) / (JUMP_TIME * JUMP_TIME);
+    JUMP_SPEED = GRAVITY * JUMP_TIME;
+    STEP_UP = num(P.gradino, STEP_UP); FALL_FROM = num(P.caduta, FALL_FROM); CLIMB = num(P.scalata, CLIMB);
+    SPAWN_OFFSET = num(P.partenza, SPAWN_OFFSET); SPIKE = num(K.scarta, SPIKE); MAX_STEP = num(K.massimo, MAX_STEP);
+    DEFAULT_GRAVES = num(P.tombe, DEFAULT_GRAVES);
+    JOY_R = num(T.raggio, JOY_R); JOY_DEAD = num(T.morto, JOY_DEAD); JOY_RUN = num(T.corsa, JOY_RUN);
+    LOOK_TURN_RATE = num(T.girata, LOOK_TURN_RATE); LOOK_TILT_RATE = num(T.inclina, LOOK_TILT_RATE);
+    JOY_LEFT = num(T.sinistra, JOY_LEFT); JOY_BOTTOM = num(T.basso, JOY_BOTTOM); JOY_SIZE = num(T.misura, JOY_SIZE);
+    var f = { near: R.vicino, above: R.sopra, reach: R.salto, dur: R.durata, arc: R.arco, rest: R.pausa, calm: R.calma, far: R.lontano, settle: R.assesta };
+    for (var k in f) if (f[k] !== undefined) FROG[k] = f[k];
+  }
+  syncFirstPerson();
+  setInterval(syncFirstPerson, 250);
 
   var rig = null;
   var active = false;
@@ -78,8 +105,8 @@
   // (tools/ground/build-heightfield.mjs -> fps-ground.bin, 0.5 u cells over the village). It has the
   // terraces, retaining walls, stairs and trees that the game's coarse ground() smooths away (defect 02).
   // Outside the field (or before it loads) the game's ground() is used.
-  var STEP_UP = 2.6; // highest step a walker climbs without jumping (the models' stairs have chunky steps, up to ~2.5 u)
-  var FALL_FROM = 2.0; // drops bigger than this become a fall (gravity) instead of a smooth step down (a 1 u kerb is a step, not a fall)
+  // STEP_UP: highest step a walker climbs without jumping; FALL_FROM: drops bigger than this become a fall (gravity)
+  // instead of a smooth step down (config/primaPersona.mjs gradino, caduta)
   // Two fields: the village's, and a small one for the props outside it (the stone bridge, the water
   // mill, the wolves' den: tools/ground/build-props-field.mjs -> fps-props.bin). The first that covers (x, z) answers.
   var fields = [], uppers = [];
@@ -92,7 +119,7 @@
       if (!buf) return;
       // one or more fields one after the other: a 24-byte header, then nx * nz heights
       for (var off = 0; off + 24 <= buf.byteLength;) {
-        var h = new Float32Array(buf, off, 6), nx = h[3] | 0, nz = h[4] | 0;
+        var h = new Float32Array(buf.slice(off, off + 24)), nx = h[3] | 0, nz = h[4] | 0; // a copy: the header may be unaligned
         into.push({ x0: h[0], z0: h[1], cell: h[2], nx: nx, nz: nz, scale: h[5], data: new Uint16Array(buf, off + 24, nx * nz) });
         off += 24 + nx * nz * 2;
       }
@@ -157,7 +184,7 @@
   // are climbed, walls (vertical) are not. Only probing ahead means a walker standing close to a wall
   // can always step away from it or slide along it.
   var PROBE_ANGLES = [0, Math.PI / 6, -Math.PI / 6];
-  var CLIMB = 1.5;
+  // CLIMB: config/primaPersona.mjs scalata
   function wallAhead(x, z, dirX, dirZ, feetY) {
     if (groundAt(x, z) > feetY + STEP_UP) return true;
     var base = Math.atan2(dirZ, dirX);
@@ -179,7 +206,7 @@
     return rig.FREE_LIMITS.wander * window.__r(966).WORLD_BAND - 20;
   }
 
-  var SPAWN_OFFSET = 50; // start this far from the village centre, on the side the panorama looks from
+  // SPAWN_OFFSET: start this far from the village centre, on the side the panorama looks from (config partenza)
 
   // Free spot near `start` (spiral search).
   function freeSpotNear(start) {
@@ -255,13 +282,14 @@
     },
     floor: function (x, z) { return { field: fieldAt(x, z), game: world() ? world().ground(x, z) : null }; },
     state: function () {
-      return { eye: eye.slice(), heading: heading, air: air, ground: groundAt(eye[0], eye[2]), fieldLoaded: fields.length > 0 };
+      return { eye: eye.slice(), heading: heading, air: air, ground: groundAt(eye[0], eye[2]), fieldLoaded: fields.length > 0, crouched: crouched, crouch: crouch };
     },
   };
 
   function exit() {
     if (!active) return;
     active = false;
+    crouched = false; crouch = 0; // standing again next time
     window.__lupusFirstPerson = false;
     document.body.classList.remove("lupus-fp");
     if (document.pointerLockElement) document.exitPointerLock();
@@ -294,6 +322,7 @@
       }
     }
 
+    crouched = !!keys.KeyC; // held down
     var fwd = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
     var side = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
     var push = 1; // how far the joystick is pushed: the touch walker's pace
@@ -301,8 +330,8 @@
       fwd = -joy.y; side = joy.x; push = Math.min(1, Math.hypot(joy.x, joy.y));
     }
     if (fwd || side) {
-      var run = keys.ShiftLeft || keys.ShiftRight || (joy.on && push > JOY_RUN);
-      var speed = (run ? RUN_SPEED : WALK_SPEED * push) * dt;
+      var run = !crouched && (keys.ShiftLeft || keys.ShiftRight || (joy.on && push > JOY_RUN));
+      var speed = (run ? RUN_SPEED : WALK_SPEED * push * (crouched ? CROUCH_SPEED : 1)) * dt;
       var len = Math.hypot(fwd, side);
       fwd /= len; side /= len;
       // Camera looks along -back: forward on the ground is -(sin yaw, cos yaw); right is (cos yaw, -sin yaw).
@@ -334,7 +363,7 @@
     }
     // Jump: start only when standing on the ground.
     // jumpQueued catches quick taps that start and end between two frames.
-    if ((keys.Space || jumpQueued) && air === 0 && vy === 0) vy = JUMP_SPEED;
+    if ((keys.Space || jumpQueued) && air === 0 && vy === 0 && !crouched) vy = JUMP_SPEED;
     jumpQueued = false;
     if (air > 0 || vy > 0) {
       vy -= GRAVITY * dt;
@@ -353,7 +382,10 @@
       standY += (targetY - standY) * Math.min(1, HEIGHT_SMOOTHING * dt);
       dirty = true;
     }
-    eye[1] = standY + air;
+    var crouchTo = crouched ? 1 : 0;
+    if (crouch !== crouchTo) { crouch = crouchTo > crouch ? Math.min(1, crouch + dt / CROUCH_TIME) : Math.max(0, crouch - dt / CROUCH_TIME); dirty = true; }
+    var ease = crouch * crouch * (3 - 2 * crouch);
+    eye[1] = standY + air - (EYE_HEIGHT - CROUCH_EYE) * ease;
     if (dirty) { dirty = false; apply(); }
     requestAnimationFrame(tick);
   }
@@ -369,13 +401,13 @@
   var TOUCH_FORCED = /[?&]touch\b/.test(location.search);
   var TOUCH = TOUCH_FORCED || (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
   var asFinger = function (ev) { return ev.pointerType !== "mouse" || TOUCH_FORCED; };
-  var JOY_R = 56, JOY_DEAD = 0.12, JOY_RUN = 0.92, LOOK_TURN_RATE = 2.4, LOOK_TILT_RATE = 1.4; // rad/s at full push
+  // JOY_R, JOY_DEAD, JOY_RUN, LOOK_TURN_RATE, LOOK_TILT_RATE (rad/s at full push): config/primaPersona.mjs tocco
   var joy = { on: false, id: null, cx: 0, cy: 0, x: 0, y: 0 }, lj = { on: false, id: null, cx: 0, cy: 0, x: 0, y: 0 };
   var joyEl = null, knobEl = null, ljEl = null, ljKnobEl = null;
   function onButton(ev) { var t = ev.target; return t && t.closest && t.closest(".lupus-touch-btn"); }
   // the joysticks stay put in the bottom corners; a touch on one (or just round it) drives it, other
   // touches do nothing
-  var JOY_LEFT = 28, JOY_BOTTOM = 60, JOY_SIZE = 112;
+  // JOY_LEFT, JOY_BOTTOM, JOY_SIZE: config/primaPersona.mjs tocco (sinistra, basso, misura)
   function stickCentre(right) { return [right ? window.innerWidth - JOY_LEFT - JOY_SIZE / 2 : JOY_LEFT + JOY_SIZE / 2, window.innerHeight - JOY_BOTTOM - JOY_SIZE / 2]; }
   function inStickZone(x, y, right) { var c = stickCentre(right); return Math.hypot(x - c[0], y - c[1]) < JOY_SIZE * 0.8; }
   function setKnob() {
@@ -601,7 +633,7 @@
 
   // With the pointer locked, browsers now and then report one huge movement (a spike of hundreds of
   // pixels: the view jumped up or down "by itself"). Such events are dropped, the others capped.
-  var SPIKE = 150, MAX_STEP = 60;
+  // SPIKE, MAX_STEP: config/primaPersona.mjs scatti
   window.addEventListener("mousemove", function (ev) {
     if (!active || document.pointerLockElement !== document.body) return;
     var mx = ev.movementX, my = ev.movementY;
@@ -667,7 +699,7 @@
     var hud = document.createElement("div");
     hud.id = "lupus-fp-hud";
     hud.innerHTML = "<b>Prima persona</b><br>Click: cattura mouse &middot; Mouse: guarda<br>" +
-      "WASD / frecce: cammina &middot; Q/E: gira &middot; Shift: corri<br>Spazio: salta &middot; Esc: libera mouse &middot; F: esci<br>" +
+      "WASD / frecce: cammina &middot; Q/E: gira &middot; Shift: corri<br>C (tieni premuto): abbassati &middot; Spazio: salta &middot; Esc: libera mouse &middot; F: esci<br>" +
       "N: notte / giorno / ciclo &middot; &minus;: suoni &middot; H: nascondi questo pannello";
     var cross = document.createElement("div");
     cross.id = "lupus-fp-cross";
@@ -688,7 +720,7 @@
   // The village layout comes from the app's sky/town settings (module 812 useSkyDebug), which
   // normally apply only with debug on. A patch in __common lets window.__lupusSky override them.
   // Ghosts rise from the graves on their own (module 849): ~85% chance every 12 s at night, never by day (patched: the app had 4% by day).
-  var DEFAULT_GRAVES = 9;
+  // DEFAULT_GRAVES: config/primaPersona.mjs tombe
   function setupCemetery() {
     try {
       var limits = window.__r(972); // MAX_HOUSES, MAX_GRAVES
@@ -697,7 +729,7 @@
       // ?tombe=0 leaves the village exactly as the app builds it (used by maps, survey and video tools:
       // risen graves become collision blocks with `stands: true`)
       if (graves === 0) return;
-      window.__lupusSky = { houses: limits.MAX_HOUSES, graves: graves };
+      window.__lupusSky = Object.assign({}, window.__lupusSky, { houses: limits.MAX_HOUSES, graves: graves }); // keeps what site/tuning.js put there (meteo)
       window.__r(812).setSkyDebug({}); // notify the subscribers so the village re-reads the settings
     } catch (e) {
       console.warn("cimitero non disponibile", e);
@@ -738,52 +770,72 @@
   //   wolves:   wolf-howl-2-….mp3 at night, now and then; louder and more often nearer the north woods (WOODS)
   var SOUND_KEY = "lupus-sound";
   var SOUNDS = {
-    crickets: { src: "/lupus3d/assets/assets/audio/night-loop.c31bb66eb55784fd44e7cd0268a7a16a.mp3", volume: 0.12 },
-    rooster: { src: "/lupus3d/assets/assets/audio/rooster.7c365a57b4ce9fc29ecb9a47c6511bc7.mp3", volume: 0.3 },
-    sheep: { src: "/lupus3d/assets/assets/audio/sheep-01KK1JVJ142XDMQCS6D5BDHZ30.mp3", volume: 0.5 },
-    river: { src: "/lupus3d/assets/assets/audio/soothing-river-flow-372456.mp3", volume: 0.3 },
-    ghost: { src: "/lupus3d/assets/assets/audio/ghost-487677.mp3", volume: 0.18 },
-    bell: { src: "/lupus3d/assets/assets/audio/church-bell-329569.mp3", volume: 0.55, repeat: 2, every: 4.8 }, // rung repeat times, every s
-    birds: { src: "/lupus3d/assets/assets/audio/birds-chirping-201697.mp3", volume: 0.15 },
-    rain: { src: "/lupus3d/assets/assets/audio/gentle-rain-437316.mp3", volume: 0.6 },
-    wind: { src: "/lupus3d/assets/assets/audio/winter-wind-305577.mp3", volume: 0.2 },
-    cicadas: { src: "/lupus3d/assets/assets/audio/cicadas-18654.mp3", volume: 0.1 },
-    frogs: { src: "/lupus3d/assets/assets/audio/frogs-26828.mp3", volume: 0.18 },
-    mill: { src: "/lupus3d/assets/assets/audio/watermill-75266.mp3", volume: 0.16 },
-    wolf: { src: "/lupus3d/assets/assets/audio/wolf-howl-2-359870.mp3", volume: [0.08, 0.45] }, // far ... at the woods
+    crickets: { src: "/lupus3d/assets/assets/audio/night-loop.c31bb66eb55784fd44e7cd0268a7a16a.mp3" },
+    rooster: { src: "/lupus3d/assets/assets/audio/rooster.7c365a57b4ce9fc29ecb9a47c6511bc7.mp3" },
+    sheep: { src: "/lupus3d/assets/assets/audio/sheep-01KK1JVJ142XDMQCS6D5BDHZ30.mp3" },
+    river: { src: "/lupus3d/assets/assets/audio/soothing-river-flow-372456.mp3" },
+    ghost: { src: "/lupus3d/assets/assets/audio/ghost-487677.mp3" },
+    bell: { src: "/lupus3d/assets/assets/audio/church-bell-329569.mp3" },
+    birds: { src: "/lupus3d/assets/assets/audio/birds-chirping-201697.mp3" },
+    rain: { src: "/lupus3d/assets/assets/audio/gentle-rain-437316.mp3" },
+    wind: { src: "/lupus3d/assets/assets/audio/winter-wind-305577.mp3" },
+    cicadas: { src: "/lupus3d/assets/assets/audio/cicadas-18654.mp3" },
+    frogs: { src: "/lupus3d/assets/assets/audio/frogs-26828.mp3" },
+    mill: { src: "/lupus3d/assets/assets/audio/watermill-75266.mp3" },
+    wolf: { src: "/lupus3d/assets/assets/audio/wolf-howl-2-359870.mp3" },
   };
   // the river: its flow, all along its course (tools/land/river.mjs WAYPOINTS, the line it wanders round by
   // ~10 u), a loop always running whose volume, muffling and side follow the distance from the water
   var RIVER = {
-    course: [[1080, -4000], [1060, -1600], [1050, -1000], [1020, -760], [960, -520], [900, -330], [790, -220], [640, -190], [500, -170], [400, -130], [357, -40], [347, 80], [345, 200], [390, 330], [430, 520], [460, 900], [480, 1600], [500, 4000]],
-    near: 30, far: 260, // from its centre line: full volume within near, silent past far
-    muffle: [700, 12000], // low-pass (Hz): far, near
+    course: [[-1500, -4000], [-700, -2700], [-150, -1950], [250, -1450], [600, -1150], [880, -1000], [1020, -840], [1020, -760], [960, -520], [900, -330], [790, -220], [640, -190], [500, -170], [400, -130], [357, -40], [347, 80], [345, 200], [390, 330], [430, 520], [452, 760], [500, 900], [620, 1060], [850, 1300], [1250, 1700], [2000, 2450], [3500, 4000]],
+    // near, far: from its centre line, full volume within near, silent past far; muffle: low-pass (Hz), far, near
   };
   // the frogs: by the river only (closer than its flow is heard), every season but winter
-  var FROGS = { near: 15, far: 110, muffle: [900, 12000] };
+  var FROGS = {};
   // the water mill (tools/land/props.json mill.centre): its wheel's creak and splash, a loop heard near it
-  var MILL_SOUND = { at: [411, 291], near: 25, far: 160, muffle: [900, 12000] };
+  var MILL_SOUND = { at: [411, 291] };
   // the wolves: at night, now and then, a howl from the woods north of the village (tools/props/forest.mjs
   // FOREST.outline): faint, muffled and rare from afar; louder, clearer and more often nearer the woods
   var WOODS = {
     outline: [[-430, -1650], [10, -1650], [-30, -1300], [30, -1050], [-10, -900], [20, -800], [-20, -700], [10, -600], [-30, -500], [-90, -450], [-160, -440], [-240, -460], [-310, -510], [-370, -620], [-390, -720], [-470, -830], [-600, -860], [-720, -790], [-800, -640], [-820, -480], [-790, -390], [-860, -330], [-960, -410], [-1020, -600], [-990, -800], [-890, -960], [-730, -1080], [-600, -1250], [-520, -1450]],
-    near: 30, far: 500, // distance from the woods' edge: loudest within near, faintest past far
-    every: [[40, 90], [12, 25]], // seconds between howls: far, near
-    muffle: [900, 9000], // low-pass (Hz): far, near
-    night: 0.5, // how dark (0 day ... 1 night) before they howl
+    // near, far: distance from the woods' edge, loudest within near, faintest past far; every: seconds between
+    // howls, far, near; muffle: low-pass (Hz), far, near; night: how dark (0 day ... 1 night) before they howl
   };
   // the sheep: bleats now and then while the camera is near the sheepfold (tools/land/props.json
   // sheepfold), louder nearer, panned to its side of the view
-  var FOLD = { at: [-285, -290], near: 40, far: 250, every: [6, 14] }; // full volume within near, silent past far; seconds between bleats
-  var NIGHT = [0.12, 0.4]; // daylight: full crickets below the first, none over the second
-  var DAY = [0.5, 0.85];
-  var BIRDS_LIGHT = [0.15, 0.45]; // daylight: no birds below the first (night), full over the second (from the dawn on) // daylight: no cicadas below the first, full over the second
+  var FOLD = { at: [-285, -290] }; // near, far: full volume within near, silent past far; every: seconds between bleats
+  // daylight thresholds: NIGHT full crickets below the first, none over the second; DAY no cicadas below the first,
+  // full over the second; BIRDS_LIGHT the same for the birds
+  var NIGHT, DAY, BIRDS_LIGHT;
   // the ghosts: the World bundle publishes them (window.__lupusGhosts: { slot, life, x, y, z, shown }, patched in its
   // ghost scene's frame); each one heard as it rises, softly, within far of the camera
-  var GHOST = { near: 15, far: 140, muffle: [1200, 12000] };
-  var DUSK = 0.7, DUSK_REARM = 0.9; // the bell rings when the light falls past DUSK; again after it rose over DUSK_REARM
-  var BELL = { at: [-50, -60], near: 120, far: 1500, muffle: [700, 12000], least: 0.06 }; // the village's centre; least: the volume share at far
-  var DAWN = 0.25, DAWN_REARM = 0.1; // the rooster crows when the light rises past DAWN; again after it fell under DAWN_REARM
+  var GHOST = {};
+  var DUSK, DUSK_REARM; // the bell rings when the light falls past DUSK; again after it rose over DUSK_REARM
+  var BELL = { at: [-50, -60] }; // the village's centre; least: the volume share at far
+  var DAWN, DAWN_REARM; // the rooster crows when the light rises past DAWN; again after it fell under DAWN_REARM
+  var FADE = {}; // time constants (s): the master on / off, the crickets, the other beds, the placed loops
+  // config/suoni.mjs (window.__lupusTuning.suoni, site/config.js; 2026-12-10, in config/ since 2026-12-12): the
+  // numbers of the objects above, filled in at start and at every sound tick, so a change from the console is heard
+  // within 250 ms
+  function syncTuning() {
+    var T = (window.__lupusTuning || {}).suoni;
+    if (!T) return;
+    function put(o, k, v) { if (v !== undefined) o[k] = v; }
+    var V = T.volumi || {}, names = { grilli: "crickets", gallo: "rooster", pecore: "sheep", fiume: "river", fantasmi: "ghost", campana: "bell", uccelli: "birds", pioggia: "rain", vento: "wind", cicale: "cicadas", rane: "frogs", mulino: "mill", lupi: "wolf" };
+    for (var k in names) put(SOUNDS[names[k]], "volume", V[k]);
+    var placed = [[T.fiume, RIVER], [T.rane, FROGS], [T.mulino, MILL_SOUND], [T.fantasmi, GHOST], [T.campana, BELL], [T.pecore, FOLD], [T.lupi, WOODS]];
+    placed.forEach(function (p) { var t = p[0], o = p[1]; if (!t) return; put(o, "near", t.vicino); put(o, "far", t.lontano); put(o, "muffle", t.filtro); if (o !== BELL) put(o, "every", t.ogni); });
+    if (T.campana) { put(SOUNDS.bell, "repeat", T.campana.rintocchi); put(SOUNDS.bell, "every", T.campana.ogni); put(BELL, "least", T.campana.minimo); }
+    if (T.lupi) put(WOODS, "night", T.lupi.buio);
+    var L = T.luce || {};
+    if (L.grilli) NIGHT = L.grilli; if (L.cicale) DAY = L.cicale; if (L.uccelli) BIRDS_LIGHT = L.uccelli;
+    if (L.tramonto !== undefined) DUSK = L.tramonto; if (L.tramontoRiarmo !== undefined) DUSK_REARM = L.tramontoRiarmo;
+    if (L.alba !== undefined) DAWN = L.alba; if (L.albaRiarmo !== undefined) DAWN_REARM = L.albaRiarmo;
+    var P = T.pioggia || {};
+    if (P.scrosci) RAIN_SHOWER = P.scrosci; if (P.curva !== undefined) RAIN_CURVE = P.curva;
+    var D = T.dissolvenze || {};
+    put(FADE, "on", D.accendi); put(FADE, "off", D.spegni); put(FADE, "crickets", D.grilli); put(FADE, "beds", D.ambiente); put(FADE, "placed", D.luoghi);
+  }
   var soundOn = false, ctx = null, master = null, buffers = {}, cricketGain = null, cicadaGain = null, windGain = null, rainGain = null, birdGain = null, soundTimer = 0;
   var duskArmed = false, tolls = 0, lastBell = null, ghostsHeard = 0, ghostsSeen = {}, lastGhost = null;
   var lastLight = null, dawnArmed = false, crows = 0, bleats = 0, nextBleat = 0, foldDist = null, howls = 0, nextHowl = 0, woodsDist = null;
@@ -793,8 +845,14 @@
     return { on: soundOn, context: ctx ? ctx.state : "none", crickets: cricketGain ? +cricketGain.gain.value.toFixed(4) : 0, cicadas: cicadaGain ? +cicadaGain.gain.value.toFixed(4) : 0, wind: windGain ? +windGain.gain.value.toFixed(4) : 0, rain: rainGain ? +rainGain.gain.value.toFixed(4) : 0, shower: lastRain, birds: birdGain ? +birdGain.gain.value.toFixed(4) : 0, crows: crows, tolls: tolls, ghosts: ghostsHeard, ghost: lastGhost, bell: lastBell, howls: howls, woods: woodsDist == null ? null : Math.round(woodsDist), river: riverDist == null ? null : Math.round(riverDist), riverGain: river ? +river.gain.gain.value.toFixed(4) : 0, frogsGain: frogs ? +frogs.gain.gain.value.toFixed(4) : 0, mill: millDist == null ? null : Math.round(millDist), millGain: mill ? +mill.gain.gain.value.toFixed(4) : 0, bleats: bleats, fold: foldDist == null ? null : Math.round(foldDist), light: lastLight, dawnArmed: dawnArmed };
   };
   try { soundOn = localStorage.getItem(SOUND_KEY) === "1"; } catch (e) { /* storage unavailable */ }
+  // ?suoni=0 / ?suoni=1 force the sound off / on for this visit, without touching the remembered choice
+  var soundParam = new URLSearchParams(location.search).get("suoni");
+  var soundTuned = ((window.__lupusTuning || {}).suoni || {}).attivi; // config/suoni.mjs: null = the remembered choice
+  if (soundParam === "0" || soundParam === "1") soundOn = soundParam === "1";
+  else if (soundTuned === true || soundTuned === false) soundOn = soundTuned;
 
-  var RAIN_SHOWER = [0.5, 0.8], RAIN_CURVE = 0.64, lastRain = 0; // RAIN_CURVE: volume = full x amount^0.64, so 6% of the drops already give 1/6 (0.1 of 0.6)
+  var RAIN_SHOWER, RAIN_CURVE, lastRain = 0; // RAIN_CURVE: volume = full x amount^curve (config/suoni.mjs pioggia)
+  syncTuning();
   // the drawn rain's amount over the weather noise (World bundle)
   function smooth(a, b, x) { var t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
   function loadSound(name) {
@@ -845,11 +903,11 @@
     }
     if (ctx.state !== "running") ctx.resume();
     if (cicadaGain && cicadaGain.el) cicadaGain.el.play().catch(function () { /* not yet */ });
-    master.gain.setTargetAtTime(1, ctx.currentTime, 0.3);
+    master.gain.setTargetAtTime(1, ctx.currentTime, FADE.on);
     if (!soundTimer) soundTimer = setInterval(soundTick, 250);
   }
   function stopSound() {
-    if (ctx) { master.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(function () { if (!soundOn && ctx) { ctx.suspend(); if (cicadaGain && cicadaGain.el) cicadaGain.el.pause(); } }, 800); }
+    if (ctx) { master.gain.setTargetAtTime(0, ctx.currentTime, FADE.off); setTimeout(function () { if (!soundOn && ctx) { ctx.suspend(); if (cicadaGain && cicadaGain.el) cicadaGain.el.pause(); } }, 800); }
   }
   // the camera's eye on the map and its right (x, z), from the rig's pose (as in the Shift drag)
   function hearer() {
@@ -926,7 +984,7 @@
         n.pan.pan.setTargetAtTime(side * 0.7 * smooth(P.near * 0.5, P.near * 2, r.d), ctx.currentTime, 0.4);
       }
     }
-    n.gain.gain.setTargetAtTime(volume * close, ctx.currentTime, 0.6);
+    n.gain.gain.setTargetAtTime(volume * close, ctx.currentTime, FADE.placed);
   }
   function millTick(audible) {
     if (!ctx || !mill) return;
@@ -1005,6 +1063,7 @@
     }).catch(function () { /* no sound */ });
   }
   function soundTick() {
+    syncTuning();
     var light = window.__lupusDaylight;
     if (typeof light !== "number") return;
     ticks++;
@@ -1016,20 +1075,20 @@
     ghostTick(here, 1 - smooth(NIGHT[0], NIGHT[1], light));
     var season = window.__lupusSeasonNow, summer = season ? season.y : 0;
     var audible = here;
-    if (ctx && cricketGain) cricketGain.gain.setTargetAtTime(audible ? SOUNDS.crickets.volume * summer * (1 - smooth(NIGHT[0], NIGHT[1], light)) : 0, ctx.currentTime, 1.2);
-    if (ctx && birdGain) birdGain.gain.setTargetAtTime(audible ? SOUNDS.birds.volume * (season ? season.x : 0) * smooth(BIRDS_LIGHT[0], BIRDS_LIGHT[1], light) : 0, ctx.currentTime, 1.5);
+    if (ctx && cricketGain) cricketGain.gain.setTargetAtTime(audible ? SOUNDS.crickets.volume * summer * (1 - smooth(NIGHT[0], NIGHT[1], light)) : 0, ctx.currentTime, FADE.crickets);
+    if (ctx && birdGain) birdGain.gain.setTargetAtTime(audible ? SOUNDS.birds.volume * (season ? season.x : 0) * smooth(BIRDS_LIGHT[0], BIRDS_LIGHT[1], light) : 0, ctx.currentTime, FADE.beds);
     if (ctx && rainGain) {
       var shower = window.__lupusWeatherN == null ? 0 : smooth(RAIN_SHOWER[0], RAIN_SHOWER[1], window.__lupusWeatherN);
       var raining = window.__lupusWeatherOff ? 0 : smooth(0.4, 0.6, season ? season.z : 0) * Math.pow(shower, RAIN_CURVE); // as the rain drawn, light rain already heard
       lastRain = +shower.toFixed(3);
-      rainGain.gain.setTargetAtTime(audible ? SOUNDS.rain.volume * raining : 0, ctx.currentTime, 1.5);
+      rainGain.gain.setTargetAtTime(audible ? SOUNDS.rain.volume * raining : 0, ctx.currentTime, FADE.beds);
     }
     if (ctx && windGain) {
       var winter = season ? season.w : 0, t = performance.now() / 1000;
       var gust = 0.75 + 0.15 * Math.sin(t / 7.3) + 0.1 * Math.sin(t / 2.9 + 1.3); // slow swells over the loop
-      windGain.gain.setTargetAtTime(audible ? SOUNDS.wind.volume * winter * gust : 0, ctx.currentTime, 1.5);
+      windGain.gain.setTargetAtTime(audible ? SOUNDS.wind.volume * winter * gust : 0, ctx.currentTime, FADE.beds);
     }
-    if (ctx && cicadaGain) cicadaGain.gain.setTargetAtTime(audible ? SOUNDS.cicadas.volume * summer * smooth(DAY[0], DAY[1], light) : 0, ctx.currentTime, 1.5);
+    if (ctx && cicadaGain) cicadaGain.gain.setTargetAtTime(audible ? SOUNDS.cicadas.volume * summer * smooth(DAY[0], DAY[1], light) : 0, ctx.currentTime, FADE.beds);
     // dawn: armed in the dark, fires once as the light rises past DAWN
     // sunset: armed in full day, rings once as the light falls past DUSK
     if (light > DUSK_REARM && ticks > 20) duskArmed = true;
@@ -1073,7 +1132,7 @@
   window.__lupusRingBell = function () { if (ctx) ringBell(); }; // for checks
   function toggleSound() {
     soundOn = !soundOn;
-    try { localStorage.setItem(SOUND_KEY, soundOn ? "1" : "0"); } catch (e) { /* storage unavailable */ }
+    if (soundParam !== "0" && soundParam !== "1") { try { localStorage.setItem(SOUND_KEY, soundOn ? "1" : "0"); } catch (e) { /* storage unavailable */ } }
     soundOn ? startSound() : stopSound();
     try { window.__r(981).toast.info(soundOn ? "Suoni attivi" : "Suoni spenti"); } catch (e) { /* no toast */ }
   }
@@ -1095,4 +1154,84 @@
     var el = cicadaGain && cicadaGain.el;
     if (document.hidden) { ctx.suspend(); if (el) el.pause(); } else if (soundOn) { ctx.resume(); if (el) el.play().catch(function () { /* not yet */ }); }
   });
+
+  // ---- the frogs by the reed bed (site/frogs.json, written by tools/land/build-land.mjs from
+  // tools/props/river-trees.mjs). A frog hops away from a camera that comes within FROG.near of it (its eye not
+  // more than FROG.above over it), onto one of its spots on the bank (never the water), FROG.reach away and
+  // farther from the eye; again and again while the eye follows. Left alone (the eye beyond FROG.far, or gone)
+  // for FROG.calm seconds it hops back home and turns to the water again. The land shader turns and moves it by
+  // window.__lupusFrogU (xyz its offset from home, w its turn: tools/props/patch-frog-shader.mjs).
+  // FROG (near, above, reach, dur, arc, rest, calm, far, settle): config/primaPersona.mjs rana, kept in step by syncFirstPerson
+  var frogList = null, frogLast = 0;
+  function angleTo(a, b) { var d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; }
+  function frogHop(fr, to, t, turnTo) {
+    var dx = to[0] - fr.at[0], dz = to[2] - fr.at[2];
+    // the model looks along (-sin(yaw + turn), cos(yaw + turn)): face the way it jumps
+    var turn = turnTo != null ? turnTo : Math.atan2(-dx, dz) - fr.f.yaw;
+    fr.hop = { from: fr.at.slice(), to: to.slice(), t0: t, turnFrom: fr.turn, turnTo: fr.turn + angleTo(fr.turn, turn) };
+  }
+  function frogFlee(fr, eye, others, t) {
+    var d0 = Math.hypot(eye.x - fr.at[0], eye.z - fr.at[2]), best = null, score = -Infinity;
+    fr.f.spots.forEach(function (s) {
+      var r = Math.hypot(s[0] - fr.at[0], s[2] - fr.at[2]);
+      if (r < FROG.reach[0] || r > FROG.reach[1]) return;
+      if (others.some(function (o) { return Math.hypot(s[0] - o[0], s[2] - o[2]) < 1.2; })) return;
+      var e = Math.hypot(s[0] - eye.x, s[2] - eye.z) + Math.random() * 0.8;
+      if (e > score) { score = e; best = s; }
+    });
+    if (best && score > d0) frogHop(fr, best, t);
+    fr.calm = 0;
+  }
+  function frogHome(fr, others, t) {
+    var h = fr.f.home, dh = Math.hypot(h[0] - fr.at[0], h[2] - fr.at[2]);
+    if (dh <= FROG.reach[1]) { frogHop(fr, h, t); return; }
+    var best = null, bd = dh;
+    fr.f.spots.forEach(function (s) {
+      var r = Math.hypot(s[0] - fr.at[0], s[2] - fr.at[2]), d = Math.hypot(h[0] - s[0], h[2] - s[2]);
+      if (r < FROG.reach[0] || r > FROG.reach[1] || d >= bd) return;
+      if (others.some(function (o) { return Math.hypot(s[0] - o[0], s[2] - o[2]) < 1.2; })) return;
+      bd = d; best = s;
+    });
+    if (best) frogHop(fr, best, t);
+  }
+  function frogTick(now) {
+    requestAnimationFrame(frogTick);
+    var U = window.__lupusFrogU;
+    if (!U || !frogList) return;
+    var t = now / 1000, dt = Math.min(0.1, Math.max(0, t - frogLast)); frogLast = t;
+    var P = pose(), eye = null;
+    if (P) {
+      var cp = Math.cos(P.pitch);
+      eye = { x: P.tx + cp * Math.sin(P.yaw) * P.distance, y: P.ty + Math.sin(P.pitch) * P.distance, z: P.tz + cp * Math.cos(P.yaw) * P.distance };
+    }
+    frogList.forEach(function (fr, i) {
+      var others = frogList.filter(function (o) { return o !== fr; }).map(function (o) { return o.hop ? o.hop.to : o.at; });
+      var pos = fr.at, lift = 0;
+      if (fr.hop) {
+        var k = (t - fr.hop.t0) / FROG.dur, H = fr.hop;
+        if (k >= 1) { fr.at = H.to.slice(); fr.turn = angleTo(0, H.turnTo); fr.hop = null; fr.rest = t + FROG.rest; pos = fr.at; }
+        else {
+          var len = Math.hypot(H.to[0] - H.from[0], H.to[2] - H.from[2]);
+          pos = [0, 1, 2].map(function (j) { return H.from[j] + (H.to[j] - H.from[j]) * k; });
+          lift = (FROG.arc + 0.1 * len) * Math.sin(Math.PI * k);
+          fr.turn = H.turnFrom + (H.turnTo - H.turnFrom) * Math.min(1, k * 3);
+        }
+      } else if (t >= fr.rest) {
+        var d = eye ? Math.hypot(eye.x - fr.at[0], eye.z - fr.at[2]) : Infinity;
+        var h = fr.f.home, atHome = Math.hypot(h[0] - fr.at[0], h[2] - fr.at[2]) < 0.05;
+        if (eye && d < FROG.near && eye.y - fr.at[1] < FROG.above) frogFlee(fr, eye, others, t);
+        else if (d > FROG.far && !atHome) { fr.calm += dt; if (fr.calm > FROG.calm) frogHome(fr, others, t); }
+        else if (atHome) fr.turn = angleTo(0, fr.turn + angleTo(fr.turn, 0) * Math.min(1, dt * FROG.settle)); // back to the water
+        else fr.calm = 0;
+      }
+      U[4 * i] = pos[0] - fr.f.home[0]; U[4 * i + 1] = pos[1] - fr.f.home[1] + lift; U[4 * i + 2] = pos[2] - fr.f.home[2]; U[4 * i + 3] = fr.turn;
+    });
+  }
+  fetch("/lupus3d/frogs.json").then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    if (!d || !d.frogs) return;
+    frogList = d.frogs.map(function (f) { return { f: f, at: f.home.slice(), turn: 0, hop: null, rest: 0, calm: 0 }; });
+    requestAnimationFrame(frogTick);
+  }).catch(function () { /* no frogs */ });
+  // for tools and tests: the frogs' state
+  window.__lupusFrogs = function () { return frogList && frogList.map(function (fr) { return { at: fr.at, turn: +fr.turn.toFixed(3), hopping: !!fr.hop }; }); };
 })();

@@ -1,0 +1,1 @@
+{"note":"the stork and the cat (tools/props/critters.mjs): home (foot centre), fw (facing x, z), pivots, size; written by build-land.mjs","stork":{"home":[334.181,0.936,-34.493],"fw":[-0.651,0.759],"neck":[333.816,3.316,-34.068],"size":2.8},"cat":{"home":[-72.5,114.191,-90.5],"fw":[-0.666,0.746],"head":[-72.812,114.917,-90.151],"tail":[-72.104,114.881,-90.943],"size":1.8}}
