@@ -42,6 +42,7 @@ Original license texts are kept next to each pack (`LICENSE.txt`).
 | `ui/icons/black_shard.png`, `ui/icons/torn_page.png`, `ui/pages/torn_page.webp` | Black stone and torn page icons, and the torn page's illustration, supplied by the project owner (cleaned up, scaled; the stone brightened with a faint halo). Shown in the journal. |
 | `ui/icons/pickaxe.png`, `ui/icons/tuning_fork.png`, `ui/icons/iron.png`, `ui/icons/ember_grit.png`, `ui/icons/granny_logbook.png` | Pickaxe, tuning fork, iron, ember grit and miner's logbook icons, supplied by the project owner (96×96). Shown in the inventory and HUD. |
 | `ui/icons/cabbage.png`, `ui/icons/pumpkin_slice.png` | Cabbage and pumpkin slice icons, supplied by the project owner (96×96). Shown in the inventory and HUD. |
+| `ui/icons/glove.png` | Leather glove, supplied by the project owner (96×96). The back of the hand slot in the HUD, and the empty hand in the inventory. |
 | `ui/icons/golden_sickle.png` | Golden sickle icon, supplied by the project owner (96×96). Shown in the inventory and the "new tool" toast. |
 | `ui/icons/glowcap.png` | Glowcap (blue mushrooms) icon, supplied by the project owner (96×96). Shown in the inventory. |
 | `ui/icons/frost_shard.png` | Frost shard icon, supplied by the project owner (resized to 96 px tall). Shown for frost shards in the HUD, build menu and quest tracker. |
