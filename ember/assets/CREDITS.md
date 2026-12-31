@@ -5,7 +5,7 @@ Models under CC-BY (below) require attribution.
 
 | Folder | Pack | Author | License |
 |---|---|---|---|
-| `kaykit/characters/` | KayKit : Adventurers Character Pack 1.0 | Kay Lousberg — https://www.kaylousberg.com | CC0 1.0 |
+| `kaykit/characters/` | KayKit : Adventurers Character Pack 1.0 (only the animations the game uses: `tools/slim-characters.mjs`) | Kay Lousberg — https://www.kaylousberg.com | CC0 1.0 |
 | `kaykit/hex/` | KayKit : Medieval Hexagon Pack 1.0 | Kay Lousberg — https://www.kaylousberg.com | CC0 1.0 |
 
 Sources:
