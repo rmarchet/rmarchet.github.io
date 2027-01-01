@@ -47,6 +47,8 @@ Original license texts are kept next to each pack (`LICENSE.txt`).
 | `ui/icons/glowcap.png` | Glowcap (blue mushrooms) icon, supplied by the project owner (96×96). Shown in the inventory. |
 | `ui/icons/frost_shard.png` | Frost shard icon, supplied by the project owner (resized to 96 px tall). Shown for frost shards in the HUD, build menu and quest tracker. |
 | `ui/icons/checkbox_on.png`, `ui/icons/checkbox_off.png` | Checkbox icons, ticked and empty, supplied by the project owner (96×96). Shown beside the quest steps in the inventory's journal. |
+| `ui/heroes/fox.webp`, `ui/heroes/red_panda.webp`, `ui/heroes/frog.webp` | Portraits of the heroes, rendered from the game's own models (red panda and frog after illustrations by the project owner). Shown where the hero is chosen. |
+| `ui/icons/bow.png` | Bow icon, rendered from the game's own model (96×96). Shown in the inventory for the frog. |
 | `ui/pause.jpg` | Painted night view of the village, supplied by the project owner (converted to JPEG). Backdrop of the title/pause screen. |
 | `props/telescope.glb` | "Telescope" by Don Carson, via Poly Pizza (https://poly.pizza/m/3HJCpDzBQEw). CC-BY 3.0. Only the telescope was kept from the original file. |
 | `props/forge_parts.glb` | "Forge Parts" by Don Carson, via Poly Pizza (https://poly.pizza/m/4o-ge5uJXXO). CC-BY 3.0. 25 of the 49 parts were kept (anvils, hearth, bellows, grindstone, quench trough, bench, rack, tools, barrels…), renamed and re-centred. |
